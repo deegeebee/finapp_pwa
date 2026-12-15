@@ -69,6 +69,10 @@
           <input id="price" type="number" step="0.01" inputmode="decimal" placeholder="0.00" />
         </label>
 
+        <label>Datum
+          <input id="entryDate" type="date" />
+        </label>
+
         <div class="cat-label">Kategorie</div>
         <div class="cat-buttons" id="categoryButtons">
           <button type="button" class="cat-btn cat-rot active" data-value="Muss">Muss</button>
@@ -216,7 +220,14 @@
       <!-- Daten -->
       <div class="card" style="margin-top:12px">
         <h3 class="card-title">Daten</h3>
-        <button id="clearBtn" class="btn-danger btn-full">Alle Ausgaben löschen</button>
+        <p class="small hint-text">Die Daten liegen nur auf diesem Gerät. Eine Sicherung enthält Ausgaben, Fixkosten, Einnahmen und Einstellungen.</p>
+        <div class="buttons" style="margin-top:8px">
+          <button id="backupBtn" class="btn-primary">💾 Sicherung erstellen</button>
+          <button id="restoreBtn" class="btn-secondary">Sicherung laden</button>
+        </div>
+        <input type="file" id="restoreFile" accept=".json,application/json" hidden />
+        <p id="lastBackupLabel" class="small hint-text" style="margin-top:6px"></p>
+        <button id="clearBtn" class="btn-danger btn-full" style="margin-top:12px">Alle Ausgaben löschen</button>
       </div>
 
       <footer class="version-footer">
@@ -225,6 +236,39 @@
     </section>
 
   </main>
+
+  <!-- ── Eintrag bearbeiten ── -->
+  <dialog id="editDialog" class="edit-dialog">
+    <form id="editForm" method="dialog" class="form">
+      <h3 class="card-title">Eintrag bearbeiten</h3>
+      <label>Preis (€)
+        <input id="editPrice" type="number" step="0.01" inputmode="decimal" />
+      </label>
+      <label>Datum
+        <input id="editDate" type="date" />
+      </label>
+      <div class="cat-label">Kategorie</div>
+      <div class="cat-buttons" id="editCategoryButtons">
+        <button type="button" class="cat-btn cat-rot" data-value="Muss">Muss</button>
+        <button type="button" class="cat-btn cat-gelb" data-value="Soll">Soll</button>
+        <button type="button" class="cat-btn cat-gruen" data-value="Kann">Kann</button>
+      </div>
+      <div class="cat-label">Anmerkung <span class="optional">(optional)</span></div>
+      <textarea id="editRemarks" rows="2"></textarea>
+      <div class="buttons edit-buttons">
+        <button type="button" id="editDeleteBtn" class="btn-danger">Löschen</button>
+        <span style="flex:1"></span>
+        <button type="button" id="editCancelBtn" class="btn-secondary">Abbrechen</button>
+        <button type="submit" id="editSaveBtn" class="btn-primary">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ── Hinweis-Leiste (ersetzt blockierende Popups) ── -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toastMsg"></span>
+    <button type="button" id="toastAction" class="toast-action" hidden></button>
+  </div>
 
   <!-- ── Bottom Tab Bar ── -->
   <nav class="tab-bar">

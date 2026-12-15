@@ -9,6 +9,7 @@ const KEY_BUDGET   = KEY_PREFIX + 'budget_monthly';
 const KEY_INCOME   = KEY_PREFIX + 'income_v1';       // { 'YYYY-MM': amount }
 const KEY_FIXED    = KEY_PREFIX + 'fixed_costs_v1';  // [{ id, name, amount }]
 const KEY_MIGRATED = KEY_PREFIX + 'migrated_v1';
+const KEY_LAST_BACKUP = KEY_PREFIX + 'last_backup';
 
 // ── Einmalige Migration der alten, ungepräfixten Keys ──────────────────────
 // Alte Werte werden nur übernommen, wenn sie nach Daten dieser App aussehen
@@ -59,7 +60,7 @@ const KEY_MIGRATED = KEY_PREFIX + 'migrated_v1';
 })();
 
 // ── Version ────────────────────────────────────────────────────────────────
-const APP_VERSION = 'built: 2026-12-15T22:00:00Z';
+const APP_VERSION = 'built: 2026-12-15T22:30:00Z';
 
 // ── Hilfsfunktionen ────────────────────────────────────────────────────────
 
@@ -68,6 +69,15 @@ function toDateStr(date) {
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+/**
+ * 'YYYY-MM-DD' als lokales Datum lesen. new Date('YYYY-MM-DD') liest UTC-Mitternacht,
+ * was westlich von UTC auf den Vortag (und am Monatsersten in den Vormonat) fällt.
+ */
+function parseDay(str) {
+  const [y, m, d] = String(str).split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
 }
 
 function toMonthKey(date) {
@@ -90,6 +100,61 @@ function escapeHtml(str) {
 
 function fmtEur(val) {
   return Number(val).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+}
+
+// ── Hinweis-Leiste (Toast) ─────────────────────────────────────────────────
+// Ersetzt blockierende alert()-Popups. Mit actionLabel/onAction wird ein Button
+// (z.B. „Rückgängig“) angezeigt; dann bleibt der Hinweis etwas länger stehen.
+
+let toastTimer = null;
+
+function toast(message, { error = false, actionLabel, onAction, duration } = {}) {
+  const el     = document.getElementById('toast');
+  const btn    = document.getElementById('toastAction');
+  document.getElementById('toastMsg').textContent = message;
+  el.classList.toggle('error', error);
+  if (actionLabel && onAction) {
+    btn.textContent = actionLabel;
+    btn.hidden = false;
+    btn.onclick = () => { hideToast(); onAction(); };
+  } else {
+    btn.hidden = true;
+    btn.onclick = null;
+  }
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, duration || (actionLabel ? 8000 : error ? 4000 : 2500));
+}
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  document.getElementById('toast').hidden = true;
+}
+
+// ── Schnappschüsse für „Rückgängig“ ────────────────────────────────────────
+
+function snapshotKeys(keys) {
+  const snap = {};
+  keys.forEach(k => { snap[k] = localStorage.getItem(k); });
+  return snap;
+}
+
+function restoreSnapshot(snap) {
+  Object.entries(snap).forEach(([k, v]) => {
+    if (v === null) localStorage.removeItem(k);
+    else localStorage.setItem(k, v);
+  });
+  renderAll();
+}
+
+/** Alle Ansichten neu zeichnen, z.B. nach Rückgängig oder Wiederherstellen. */
+function renderAll() {
+  renderMonthSummary();
+  renderList();
+  renderFixedList();
+  updateExportPreview();
+  renderLastBackup();
+  if (currentTab === 'analyse') renderAnalyse();
 }
 
 // ── localStorage-Helfer ────────────────────────────────────────────────────
@@ -243,7 +308,7 @@ const CAT_COLORS = { Muss: '#3B6D11', Soll: '#BA7517', Kann: '#993C1D' };
 function renderMonthSummary() {
   const now      = new Date();
   const monthKey = toMonthKey(now);
-  const entries  = loadEntries().filter(e => toMonthKey(new Date(e.date)) === monthKey);
+  const entries  = loadEntries().filter(e => toMonthKey(parseDay(e.date)) === monthKey);
   const varSum   = entries.reduce((s, e) => s + Number(e.price), 0);
   const fixSum   = getFixedTotal(monthKey);
   const totalOut = varSum + fixSum;
@@ -320,9 +385,10 @@ function renderList() {
   const monthKey = getMonthKeyWithOffset(listMonthOffset);
   document.getElementById('listMonthLabel').textContent = monthLabel(monthKey);
 
+  // Neueste zuerst: nach Datum, bei gleichem Datum nach Erfassungszeit
   const entries = loadEntries()
-    .filter(e => toMonthKey(new Date(e.date)) === monthKey)
-    .slice().reverse();
+    .filter(e => toMonthKey(parseDay(e.date)) === monthKey)
+    .sort((a, b) => b.date.localeCompare(a.date) || Number(b.id) - Number(a.id));
 
   const listEl = document.getElementById('list');
   listEl.innerHTML = '';
@@ -333,8 +399,12 @@ function renderList() {
   }
   entries.forEach(e => {
     const li   = document.createElement('li');
+    li.className  = 'entry-item';
+    li.dataset.id = e.id;
+    li.title      = 'Tippen zum Bearbeiten';
     const left = document.createElement('div');
-    const date = new Date(e.date).toLocaleDateString('de-DE');
+    left.className = 'entry-main';
+    const date = parseDay(e.date).toLocaleDateString('de-DE');
     const rem  = e.remarks ? `<div class="entry-remark">${escapeHtml(e.remarks)}</div>` : '';
     left.innerHTML = `<strong>${escapeHtml(e.category)}</strong><div class="small">${date}</div>${rem}`;
 
@@ -349,14 +419,81 @@ function renderList() {
   });
 
   listEl.querySelectorAll('.entry-del').forEach(btn => {
-    btn.addEventListener('click', () => {
-      if (!confirm('Eintrag löschen?')) return;
-      saveEntries(loadEntries().filter(e => String(e.id) !== btn.dataset.id));
-      renderList();
-      renderMonthSummary();
+    btn.addEventListener('click', ev => {
+      ev.stopPropagation();  // sonst öffnet sich zusätzlich der Bearbeiten-Dialog
+      deleteEntry(btn.dataset.id);
     });
   });
+  listEl.querySelectorAll('.entry-item').forEach(li => {
+    li.addEventListener('click', () => openEditDialog(li.dataset.id));
+  });
 }
+
+/** Löscht einen Eintrag ohne Rückfrage, bietet aber „Rückgängig“ an. */
+function deleteEntry(id) {
+  const snap = snapshotKeys([KEY]);
+  const entry = loadEntries().find(e => String(e.id) === String(id));
+  saveEntries(loadEntries().filter(e => String(e.id) !== String(id)));
+  renderList();
+  renderMonthSummary();
+  toast('Eintrag gelöscht' + (entry ? ' (' + fmtEur(entry.price) + ')' : '') + '.',
+        { actionLabel: 'Rückgängig', onAction: () => restoreSnapshot(snap) });
+}
+
+// ── Eintrag bearbeiten ─────────────────────────────────────────────────────
+
+const editDialog  = document.getElementById('editDialog');
+const editCatBtns = document.querySelectorAll('#editCategoryButtons .cat-btn');
+let editId = null;
+
+function setEditCategory(cat) {
+  editCatBtns.forEach(b => b.classList.toggle('active', b.dataset.value === cat));
+}
+editCatBtns.forEach(btn => btn.addEventListener('click', () => setEditCategory(btn.dataset.value)));
+
+function openEditDialog(id) {
+  const entry = loadEntries().find(e => String(e.id) === String(id));
+  if (!entry) return;
+  editId = entry.id;
+  document.getElementById('editPrice').value   = Number(entry.price).toFixed(2);
+  document.getElementById('editDate').value    = entry.date;
+  document.getElementById('editDate').max      = toDateStr(new Date());
+  document.getElementById('editRemarks').value = entry.remarks || '';
+  setEditCategory(entry.category);
+  editDialog.showModal();
+}
+
+document.getElementById('editForm').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const price = parseFloat(document.getElementById('editPrice').value);
+  const date  = document.getElementById('editDate').value;
+  const activeCat = document.querySelector('#editCategoryButtons .cat-btn.active');
+  if (!Number.isFinite(price) || price === 0) { toast('Bitte einen gültigen Preis eingeben.', { error: true }); return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date))     { toast('Bitte ein Datum wählen.', { error: true }); return; }
+
+  const snap    = snapshotKeys([KEY]);
+  const entries = loadEntries();
+  const idx     = entries.findIndex(e => String(e.id) === String(editId));
+  if (idx === -1) { editDialog.close(); return; }
+  entries[idx] = {
+    ...entries[idx],
+    price,
+    date,
+    category: activeCat ? activeCat.dataset.value : entries[idx].category,
+    remarks: document.getElementById('editRemarks').value.trim(),
+  };
+  saveEntries(entries);
+  editDialog.close();
+  renderList();
+  renderMonthSummary();
+  toast('Änderung gespeichert.', { actionLabel: 'Rückgängig', onAction: () => restoreSnapshot(snap) });
+});
+
+document.getElementById('editCancelBtn').addEventListener('click', () => editDialog.close());
+document.getElementById('editDeleteBtn').addEventListener('click', () => {
+  editDialog.close();
+  deleteEntry(editId);
+});
 
 document.getElementById('prevMonthBtn').addEventListener('click', () => {
   listMonthOffset--;
@@ -382,7 +519,7 @@ function renderAnalyse() {
   const monthKey = getMonthKeyWithOffset(analyseMonthOffset);
   document.getElementById('analyseMonthLabel').textContent = monthLabel(monthKey);
 
-  const entries  = loadEntries().filter(e => toMonthKey(new Date(e.date)) === monthKey);
+  const entries  = loadEntries().filter(e => toMonthKey(parseDay(e.date)) === monthKey);
   const varSum   = entries.reduce((s, e) => s + Number(e.price), 0);
   const fixSum   = getFixedTotal(monthKey);
   const total    = varSum + fixSum;
@@ -493,7 +630,7 @@ function buildCSVFlat(entries, monthKeys) {
   entries.forEach(e => {
     lines.push([
       e.date,
-      toMonthKey(new Date(e.date)),
+      toMonthKey(parseDay(e.date)),
       'variabel',
       q(e.category),
       q(e.remarks || ''),
@@ -528,7 +665,7 @@ function buildCSVMonthly(entries, monthKeys) {
     const income     = getIncomeForMonth(mk) || '';
     const fixItems   = getFixedCostsForMonthExport(mk);
     const fixTotal   = fixItems.reduce((s, f) => s + Number(f.amount), 0);
-    const varEntries = entries.filter(e => toMonthKey(new Date(e.date)) === mk);
+    const varEntries = entries.filter(e => toMonthKey(parseDay(e.date)) === mk);
 
     const varByCat = {};
     CATS.forEach(c => { varByCat[c] = 0; });
@@ -566,8 +703,8 @@ function getRangeBounds(range) {
     from = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     to   = new Date(now.getFullYear(), now.getMonth(), 0);
   } else if (range === 'custom') {
-    from = exportFromEl.value ? new Date(exportFromEl.value) : null;
-    to   = exportToEl.value   ? new Date(exportToEl.value)   : null;
+    from = exportFromEl.value ? parseDay(exportFromEl.value) : null;
+    to   = exportToEl.value   ? parseDay(exportToEl.value)   : null;
   } else {
     from = null; to = null;
   }
@@ -593,14 +730,14 @@ function updateExportPreview() {
   const { from, to } = getRangeBounds(exportRangeEl.value);
   const allEntries = loadEntries();
   const filtered = allEntries.filter(e => {
-    const d = new Date(e.date);
+    const d = parseDay(e.date);
     if (from && d < from) return false;
     if (to   && d > new Date(to.getFullYear(), to.getMonth(), to.getDate(), 23, 59, 59)) return false;
     return true;
   });
 
   const monthSet = new Set();
-  filtered.forEach(e => monthSet.add(toMonthKey(new Date(e.date))));
+  filtered.forEach(e => monthSet.add(toMonthKey(parseDay(e.date))));
 
   if (from && to) {
     let cur = new Date(from.getFullYear(), from.getMonth(), 1);
@@ -609,7 +746,7 @@ function updateExportPreview() {
   } else if (exportRangeEl.value === 'all') {
     const allFixed  = loadFixedCosts();
     const allMonths = [
-      ...allEntries.map(e => toMonthKey(new Date(e.date))),
+      ...allEntries.map(e => toMonthKey(parseDay(e.date))),
       ...allFixed.map(f => f.validFrom || toMonthKey(new Date())),
       toMonthKey(new Date()),
     ].sort();
@@ -639,11 +776,12 @@ exportToEl.addEventListener('change',     () => { updateFilename(); updateExport
 
 document.getElementById('exportConfirmBtn').addEventListener('click', () => {
   const { filtered, monthKeys } = updateExportPreview();
-  if (filtered.length === 0 && monthKeys.length === 0) { alert('Keine Einträge im gewählten Zeitraum.'); return; }
+  if (filtered.length === 0 && monthKeys.length === 0) { toast('Keine Einträge im gewählten Zeitraum.', { error: true }); return; }
   const csv  = exportFormatEl.value === 'monthly'
     ? buildCSVMonthly(filtered, monthKeys)
     : buildCSVFlat(filtered, monthKeys);
   downloadCsv(csv, exportFilenameEl.value || 'ausgaben.csv');
+  toast('CSV exportiert.');
 });
 
 
@@ -662,18 +800,20 @@ function prefillIncomeInput() {
 incomeSaveBtn.addEventListener('click', () => {
   const val = parseFloat(incomeInput.value);
   if (!Number.isFinite(val) || val <= 0) {
-    alert('Bitte einen gültigen Betrag eingeben (größer als 0).');
+    toast('Bitte einen gültigen Betrag eingeben (größer als 0).', { error: true });
     return;
   }
   setIncomeForMonth(toMonthKey(new Date()), val);
   renderMonthSummary();
-  alert('Einnahmen gespeichert.');
+  toast('Einnahmen gespeichert: ' + fmtEur(val) + '.');
 });
 
 incomeClearBtn.addEventListener('click', () => {
+  const snap = snapshotKeys([KEY_INCOME]);
   setIncomeForMonth(toMonthKey(new Date()), null);
   incomeInput.value = '';
   renderMonthSummary();
+  toast('Einnahmen entfernt.', { actionLabel: 'Rückgängig', onAction: () => { restoreSnapshot(snap); prefillIncomeInput(); } });
 });
 
 // ── Einstellungen: Budget ──────────────────────────────────────────────────
@@ -690,18 +830,20 @@ function prefillBudgetInput() {
 budgetSaveBtn.addEventListener('click', () => {
   const val = parseFloat(budgetInput.value);
   if (!Number.isFinite(val) || val <= 0) {
-    alert('Bitte ein gültiges Budget eingeben (größer als 0).');
+    toast('Bitte ein gültiges Budget eingeben (größer als 0).', { error: true });
     return;
   }
   saveBudget(val);
   renderMonthSummary();
-  alert('Budget gespeichert.');
+  toast('Budget gespeichert: ' + fmtEur(val) + '.');
 });
 
 budgetClearBtn.addEventListener('click', () => {
+  const snap = snapshotKeys([KEY_BUDGET]);
   saveBudget(null);
   budgetInput.value = '';
   renderMonthSummary();
+  toast('Budget entfernt.', { actionLabel: 'Rückgängig', onAction: () => { restoreSnapshot(snap); prefillBudgetInput(); } });
 });
 
 // ── Einstellungen: Fixkosten ───────────────────────────────────────────────
@@ -790,23 +932,28 @@ function renderFixedList() {
       const id      = Number(btn.dataset.id);
       const rawEnd  = prompt('Ab welchem Monat gekündigt? (Format JJJJ-MM, z.B. 2026-07)\nDer Eintrag bleibt für frühere Monate im Verlauf erhalten.');
       if (!rawEnd) return;
-      if (!/^\d{4}-\d{2}$/.test(rawEnd)) { alert('Ungültiges Format. Bitte JJJJ-MM eingeben.'); return; }
+      if (!/^\d{4}-\d{2}$/.test(rawEnd)) { toast('Ungültiges Format. Bitte JJJJ-MM eingeben.', { error: true }); return; }
+      const snap  = snapshotKeys([KEY_FIXED]);
       const costs = loadFixedCosts();
       const idx   = costs.findIndex(f => f.id === id);
       if (idx !== -1) { costs[idx].endMonth = rawEnd; saveFixedCosts(costs); }
       renderFixedList();
       renderMonthSummary();
+      toast('Gekündigt ab ' + rawEnd + '.', { actionLabel: 'Rückgängig', onAction: () => restoreSnapshot(snap) });
     });
   });
 
   // 🗑 Wirklich löschen: entfernt den Eintrag komplett aus dem Speicher
   ul.querySelectorAll('.fixed-hardel').forEach(btn => {
     btn.addEventListener('click', () => {
-      const id = Number(btn.dataset.id);
-      if (!confirm('Eintrag unwiderruflich löschen?\n\nNur sinnvoll bei Tippfehlern – historische Exporte werden dadurch unvollständig.')) return;
+      const id   = Number(btn.dataset.id);
+      const snap = snapshotKeys([KEY_FIXED]);
       saveFixedCosts(loadFixedCosts().filter(f => f.id !== id));
       renderFixedList();
       renderMonthSummary();
+      // Hinweis aus der früheren Rückfrage bleibt erhalten, jetzt mit Rückgängig.
+      toast('Fixkosten gelöscht. Zum Beenden besser „Kündigen“ (✕) nutzen, sonst fehlen sie in alten Exporten.',
+            { actionLabel: 'Rückgängig', onAction: () => restoreSnapshot(snap), duration: 10000 });
     });
   });
 }
@@ -817,8 +964,8 @@ document.getElementById('fixedAddBtn').addEventListener('click', () => {
   const rawFrom   = document.getElementById('fixedValidFrom').value.trim();
   const category  = document.getElementById('fixedCategory').value || 'Muss';
 
-  if (!name) { alert('Bitte eine Bezeichnung eingeben.'); return; }
-  if (!Number.isFinite(amount) || amount <= 0) { alert('Bitte einen gültigen Betrag eingeben.'); return; }
+  if (!name) { toast('Bitte eine Bezeichnung eingeben.', { error: true }); return; }
+  if (!Number.isFinite(amount) || amount <= 0) { toast('Bitte einen gültigen Betrag eingeben.', { error: true }); return; }
 
   let validFrom;
   if (!rawFrom) {
@@ -826,7 +973,7 @@ document.getElementById('fixedAddBtn').addEventListener('click', () => {
   } else if (/^\d{4}-\d{2}$/.test(rawFrom)) {
     validFrom = rawFrom;
   } else {
-    alert('„Gültig ab" bitte im Format JJJJ-MM eingeben, z.B. 2026-05.');
+    toast('„Gültig ab" bitte im Format JJJJ-MM eingeben, z.B. 2026-05.', { error: true });
     return;
   }
 
@@ -842,6 +989,7 @@ document.getElementById('fixedAddBtn').addEventListener('click', () => {
   document.getElementById('fixedCategory').value = 'Muss';
   renderFixedList();
   renderMonthSummary();
+  toast('Fixkosten hinzugefügt: ' + name + ', ' + fmtEur(amount) + '.');
 });
 
 // ── Kategorie-Buttons (Ausgaben) ───────────────────────────────────────────
@@ -877,15 +1025,20 @@ document.getElementById('saveBtn').addEventListener('click', () => {
   const category = catEl.value || 'Muss';
   const remarks  = document.getElementById('remarks').value.trim();
 
+  const dateEl   = document.getElementById('entryDate');
+  const today    = toDateStr(new Date());
+  const date     = /^\d{4}-\d{2}-\d{2}$/.test(dateEl.value) ? dateEl.value : today;
+
   if (!Number.isFinite(price) || price === 0) {
-    alert('Bitte einen gültigen Preis eingeben.');
+    toast('Bitte einen gültigen Preis eingeben.', { error: true });
     return;
   }
 
   const entries = loadEntries();
+  const id      = Date.now();
   entries.push({
-    id: Date.now(),
-    date: toDateStr(new Date()),
+    id,
+    date,
     price: Number(price),
     category: String(category),
     remarks,
@@ -896,8 +1049,12 @@ document.getElementById('saveBtn').addEventListener('click', () => {
   document.getElementById('remarks').value = '';
   expenseCatBtns.forEach((b, i) => b.classList.toggle('active', i === 0));
   catEl.value = 'Muss';
+  dateEl.value = today;  // nächster Eintrag wieder mit heutigem Datum
 
   renderMonthSummary();
+  const when = date === today ? '' : ' am ' + parseDay(date).toLocaleDateString('de-DE');
+  toast('Gespeichert: ' + fmtEur(price) + ' · ' + category + when + '.',
+        { actionLabel: 'Rückgängig', onAction: () => deleteEntry(id) });
 });
 
 // ── Monatlicher Export-Reminder ────────────────────────────────────────────
@@ -914,7 +1071,11 @@ function markiereAlsExportiert(monthKey) {
  * Lädt eine CSV-Datei herunter (mit BOM, damit Excel Umlaute richtig liest).
  */
 function downloadCsv(csv, filename) {
-  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  downloadFile('\uFEFF' + csv, filename, 'text/csv;charset=utf-8;');
+}
+
+function downloadFile(content, filename, type) {
+  const blob = new Blob([content], { type });
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
   a.href = url; a.download = filename;
@@ -930,7 +1091,11 @@ function downloadCsv(csv, filename) {
  * Gibt false zurück, wenn der Nutzer das Teilen abbricht.
  */
 async function shareOrDownloadCsv(csv, filename, title) {
-  const file = new File(['\uFEFF' + csv], filename, { type: 'text/csv' });
+  return shareOrDownloadFile('\uFEFF' + csv, filename, 'text/csv', title);
+}
+
+async function shareOrDownloadFile(content, filename, type, title) {
+  const file = new File([content], filename, { type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title });
@@ -940,7 +1105,7 @@ async function shareOrDownloadCsv(csv, filename, title) {
       console.warn('[finapp] Teilen fehlgeschlagen, lade stattdessen herunter:', err);
     }
   }
-  downloadCsv(csv, filename);
+  downloadFile(content, filename, type);
   return true;
 }
 
@@ -956,7 +1121,7 @@ function pruefeMonatsExport() {
   const heute       = new Date();
   const vormonat    = new Date(heute.getFullYear(), heute.getMonth() - 1, 1);
   const vormonatKey = toMonthKey(vormonat);
-  const eintraege   = loadEntries().filter(e => toMonthKey(new Date(e.date)) === vormonatKey);
+  const eintraege   = loadEntries().filter(e => toMonthKey(parseDay(e.date)) === vormonatKey);
   if (eintraege.length === 0 || wurdeExportiert(vormonatKey)) return;
 
   const summe = eintraege.reduce((s, e) => s + Number(e.price), 0).toFixed(2);
@@ -973,10 +1138,78 @@ function pruefeMonatsExport() {
 // ── Löschen (Einstellungen) ────────────────────────────────────────────────
 
 document.getElementById('clearBtn').addEventListener('click', () => {
-  if (!confirm('Alle Ausgaben unwiderruflich löschen?')) return;
+  const count = loadEntries().length;
+  if (count === 0) { toast('Keine Ausgaben vorhanden.'); return; }
+  if (!confirm(count + ' Ausgaben löschen?\n\nFixkosten, Einnahmen und Einstellungen bleiben erhalten.')) return;
+  const snap = snapshotKeys([KEY]);
   localStorage.removeItem(KEY);
-  renderMonthSummary();
-  renderList();
+  renderAll();
+  toast(count + ' Ausgaben gelöscht.', { actionLabel: 'Rückgängig', onAction: () => restoreSnapshot(snap), duration: 15000 });
+});
+
+// ── Sicherung & Wiederherstellung (JSON) ───────────────────────────────────
+// Enthält alle Keys dieser App (Präfix 'finapp:'), außer dem Sicherungsdatum.
+
+const BACKUP_FORMAT = 'finapp-backup';
+
+function appKeys() {
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith(KEY_PREFIX) && k !== KEY_LAST_BACKUP) keys.push(k);
+  }
+  return keys;
+}
+
+function renderLastBackup() {
+  const raw = localStorage.getItem(KEY_LAST_BACKUP);
+  document.getElementById('lastBackupLabel').textContent = raw
+    ? 'Letzte Sicherung: ' + new Date(raw).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })
+    : 'Noch keine Sicherung erstellt.';
+}
+
+document.getElementById('backupBtn').addEventListener('click', async () => {
+  const data = {};
+  appKeys().forEach(k => { data[k] = localStorage.getItem(k); });
+  const backup = { format: BACKUP_FORMAT, version: 1, createdAt: new Date().toISOString(), data };
+  const filename = 'finapp-sicherung-' + toDateStr(new Date()) + '.json';
+  const done = await shareOrDownloadFile(JSON.stringify(backup, null, 2), filename, 'application/json', 'Ausgaben-Tracker Sicherung');
+  if (!done) return;
+  localStorage.setItem(KEY_LAST_BACKUP, backup.createdAt);
+  renderLastBackup();
+  toast('Sicherung erstellt (' + loadEntries().length + ' Ausgaben).');
+});
+
+const restoreFileEl = document.getElementById('restoreFile');
+document.getElementById('restoreBtn').addEventListener('click', () => restoreFileEl.click());
+
+restoreFileEl.addEventListener('change', async () => {
+  const file = restoreFileEl.files[0];
+  restoreFileEl.value = '';  // gleiche Datei später erneut wählbar
+  if (!file) return;
+
+  let backup;
+  try { backup = JSON.parse(await file.text()); } catch { backup = null; }
+  const data = backup && backup.format === BACKUP_FORMAT && backup.data;
+  const validData = data && typeof data === 'object' && !Array.isArray(data)
+    && Object.entries(data).every(([k, v]) => k.startsWith(KEY_PREFIX) && typeof v === 'string');
+  let entries = null;
+  try { entries = JSON.parse(data[KEY] || '[]'); } catch { /* ungültig */ }
+  if (!validData || !Array.isArray(entries)) {
+    toast('Diese Datei ist keine gültige Sicherung des Ausgaben-Trackers.', { error: true });
+    return;
+  }
+
+  const when = backup.createdAt ? new Date(backup.createdAt).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : 'unbekannt';
+  if (!confirm('Sicherung vom ' + when + ' laden (' + entries.length + ' Ausgaben)?\n\nAlle aktuellen Daten auf diesem Gerät werden dadurch ersetzt.')) return;
+
+  const keysBefore = appKeys();
+  const snap = snapshotKeys([...new Set([...keysBefore, ...Object.keys(data)])]);
+  keysBefore.forEach(k => localStorage.removeItem(k));
+  Object.entries(data).forEach(([k, v]) => { if (k !== KEY_LAST_BACKUP) localStorage.setItem(k, v); });
+  initTheme();
+  renderAll();
+  toast('Sicherung geladen: ' + entries.length + ' Ausgaben.', { actionLabel: 'Rückgängig', onAction: () => { restoreSnapshot(snap); initTheme(); }, duration: 15000 });
 });
 
 // ── Export-Vorschau initialisieren ─────────────────────────────────────────
@@ -991,9 +1224,12 @@ function initExport() {
 
 // ── Start ──────────────────────────────────────────────────────────────────
 
+document.getElementById('entryDate').value = toDateStr(new Date());
+document.getElementById('entryDate').max   = toDateStr(new Date());
 renderMonthSummary();
 renderList();
 initExport();
+renderLastBackup();
 pruefeMonatsExport();
 initTheme();
 document.getElementById('versionLabel').textContent = APP_VERSION;
