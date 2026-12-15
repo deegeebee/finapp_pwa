@@ -1,19 +1,26 @@
-// Built: 2026-05-0816:35:00Z
-const CACHE = 'pwacache-2026-05-08T16:34:00Z';
+// Built: 2026-12-15T21:20:00Z
+// App-spezifisches Präfix: alle Apps unter deegeebee.github.io teilen sich
+// denselben Cache Storage. Beim Aufräumen nur eigene Caches löschen.
+const CACHE_PREFIX = 'finapp-';
+const CACHE = CACHE_PREFIX + '2026-12-15T21:20:00Z';
 const ASSETS = [
   '.', 'index.html', 'styles.css', 'app.js',
-  'manifest.json', 'icon-192.png', 'icon-512.png'
+  'manifest.json', 'icon-192.png', 'icon-512.png', 'chart.umd.js'
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
+  // cache: 'reload' umgeht den HTTP-Cache des Browsers (GitHub Pages: max-age=600),
+  // damit ein neuer Service Worker nicht die alten Dateien erneut einlagert.
+  e.waitUntil(caches.open(CACHE).then(c =>
+    c.addAll(ASSETS.map(url => new Request(url, { cache: 'reload' })))
+  ));
   self.skipWaiting();
 });
 
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+      Promise.all(keys.filter(k => k.startsWith(CACHE_PREFIX) && k !== CACHE).map(k => caches.delete(k)))
     )
   );
   self.clients.claim();

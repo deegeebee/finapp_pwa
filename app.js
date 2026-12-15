@@ -1,10 +1,62 @@
 // ── localStorage-Keys ──────────────────────────────────────────────────────
-const KEY          = 'expenses_v1';
-const KEY_EXPORTED = 'exported_months';
-const KEY_THEME    = 'theme';
-const KEY_BUDGET   = 'budget_monthly';
-const KEY_INCOME   = 'income_v1';       // { 'YYYY-MM': amount }
-const KEY_FIXED    = 'fixed_costs_v1';  // [{ id, name, amount }]
+// Alle Keys tragen das Präfix 'finapp:', weil sich alle Apps unter
+// deegeebee.github.io denselben localStorage teilen (Scope = Origin, nicht Pfad).
+const KEY_PREFIX   = 'finapp:';
+const KEY          = KEY_PREFIX + 'expenses_v1';
+const KEY_EXPORTED = KEY_PREFIX + 'exported_months';
+const KEY_THEME    = KEY_PREFIX + 'theme';
+const KEY_BUDGET   = KEY_PREFIX + 'budget_monthly';
+const KEY_INCOME   = KEY_PREFIX + 'income_v1';       // { 'YYYY-MM': amount }
+const KEY_FIXED    = KEY_PREFIX + 'fixed_costs_v1';  // [{ id, name, amount }]
+const KEY_MIGRATED = KEY_PREFIX + 'migrated_v1';
+
+// ── Einmalige Migration der alten, ungepräfixten Keys ──────────────────────
+// Alte Werte werden nur übernommen, wenn sie nach Daten dieser App aussehen
+// (andere PWAs auf derselben Origin könnten die Keys überschrieben haben)
+// und der neue Key noch leer ist. Die alten Keys bleiben unangetastet, da sie
+// auch einer anderen App gehören könnten.
+(function migrateLegacyKeys() {
+  try {
+    if (localStorage.getItem(KEY_MIGRATED)) return;
+
+    const isMonth   = v => typeof v === 'string' && /^\d{4}-\d{2}$/.test(v);
+    const isObj     = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const isPosNum  = v => Number.isFinite(parseFloat(v)) && parseFloat(v) > 0;
+    const parseJson = raw => { try { return JSON.parse(raw); } catch { return undefined; } };
+
+    const legacy = [
+      { from: 'expenses_v1', to: KEY, valid: raw => {
+          const v = parseJson(raw);
+          return Array.isArray(v) && v.every(e => isObj(e) && 'id' in e && typeof e.date === 'string' && Number.isFinite(Number(e.price)));
+        } },
+      { from: 'exported_months', to: KEY_EXPORTED, valid: raw => {
+          const v = parseJson(raw);
+          return Array.isArray(v) && v.every(isMonth);
+        } },
+      { from: 'theme', to: KEY_THEME, valid: raw => raw === 'dark' || raw === 'light' },
+      { from: 'budget_monthly', to: KEY_BUDGET, valid: raw => isPosNum(raw) },
+      { from: 'income_v1', to: KEY_INCOME, valid: raw => {
+          const v = parseJson(raw);
+          return isObj(v) && Object.entries(v).every(([k, val]) => isMonth(k) && Number.isFinite(parseFloat(val)));
+        } },
+      { from: 'fixed_costs_v1', to: KEY_FIXED, valid: raw => {
+          const v = parseJson(raw);
+          return Array.isArray(v) && v.every(f => isObj(f) && 'id' in f && typeof f.name === 'string' && Number.isFinite(Number(f.amount)));
+        } },
+    ];
+
+    for (const { from, to, valid } of legacy) {
+      const raw = localStorage.getItem(from);
+      if (raw === null || localStorage.getItem(to) !== null) continue;
+      if (valid(raw)) localStorage.setItem(to, raw);
+      else console.warn(`[finapp] Alter Key "${from}" sieht nicht nach Daten dieser App aus – nicht übernommen.`);
+    }
+
+    localStorage.setItem(KEY_MIGRATED, new Date().toISOString());
+  } catch (err) {
+    console.error('[finapp] Migration der localStorage-Keys fehlgeschlagen:', err);
+  }
+})();
 
 // ── Version ────────────────────────────────────────────────────────────────
 const APP_VERSION = 'built: 2026-05-08T00:00:00Z';
@@ -185,6 +237,8 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
 
 // ── Monatsübersicht (Tab Erfassen) ─────────────────────────────────────────
 
+const CAT_COLORS = { Muss: '#3B6D11', Soll: '#BA7517', Kann: '#993C1D' };
+
 function renderMonthSummary() {
   const now      = new Date();
   const monthKey = toMonthKey(now);
@@ -196,36 +250,58 @@ function renderMonthSummary() {
   const savings  = income !== null ? income - totalOut : null;
   const budget   = loadBudget();
 
-  document.getElementById('sumExpenses').textContent = fmtEur(totalOut);
-  document.getElementById('sumFixed').textContent    = fmtEur(fixSum);
+  // Category breakdown
+  const byCat = { Muss: 0, Soll: 0, Kann: 0 };
+  entries.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + Number(e.price); });
+
+  // ── Variable Ausgaben: Hauptzeile ──
+  document.getElementById('sumMonthLabel').textContent = monthLabel(monthKey);
+  document.getElementById('sumVarAmount').textContent = fmtEur(varSum);
+
+  // Budget-Status
+  const budgetStatusEl = document.getElementById('budgetStatus');
+  if (budget !== null) {
+    const pct = Math.min((varSum / budget) * 100, 100);
+    const color = varSum > budget ? '#A32D2D' : pct >= 80 ? '#BA7517' : '#0F6E56';
+    const budgetFmt = Number.isInteger(budget) ? budget + ' €' : fmtEur(budget);
+    budgetStatusEl.textContent = Math.round(pct) + ' % von ' + budgetFmt;
+    budgetStatusEl.style.color = color;
+    budgetStatusEl.hidden = false;
+  } else {
+    budgetStatusEl.hidden = true;
+  }
+
+  // Segmentierter Balken (Muss / Soll / Kann)
+  // Rest-Segment ist via CSS flex:1 immer sichtbar wenn Segmente < 100%
+  const segBar = document.getElementById('segBar');
+  const ref = budget || varSum || 1;
+  segBar.innerHTML = Object.entries(byCat).map(([cat, amt]) => {
+    if (amt <= 0) return '';
+    const w = Math.min((amt / ref) * 100, 100).toFixed(1);
+    return '<div class="seg-piece" style="width:' + w + '%;background:' + CAT_COLORS[cat] + '" title="' + cat + ': ' + fmtEur(amt) + '"></div>';
+  }).join('');
+
+  // Kategorie-Labels — immer alle drei anzeigen, auch wenn 0 €
+  document.getElementById('segLabels').innerHTML = Object.entries(CAT_COLORS)
+    .map(([cat, color]) =>
+      '<span class="seg-lbl-item"><span class="seg-dot" style="background:' + color + '"></span>' +
+      cat + ' ' + fmtEur(byCat[cat] || 0) + '</span>'
+    ).join('');
+
+  // ── Sekundäre Kacheln ──
+  document.getElementById('sumFixed').textContent = fmtEur(fixSum);
 
   const incEl = document.getElementById('sumIncome');
-  incEl.textContent = income !== null ? fmtEur(income) : '— €';
+  incEl.textContent = income !== null ? fmtEur(income) : '—';
 
   const savEl = document.getElementById('sumSavings');
   if (savings !== null) {
-    savEl.textContent = (savings >= 0 ? '+' : '') + fmtEur(savings);
+    const pctSav = income > 0 ? ' (' + Math.round((savings / income) * 100) + ' %)' : '';
+    savEl.textContent = (savings >= 0 ? '+' : '') + fmtEur(savings) + pctSav;
     savEl.className = 'stat-val ' + (savings >= 0 ? 'green' : 'red');
   } else {
-    savEl.textContent = '— €';
+    savEl.textContent = '—';
     savEl.className = 'stat-val muted';
-  }
-
-  // Budget-Balken (bezieht sich nur auf variable Ausgaben)
-  const barWrap = document.getElementById('budgetBarWrap');
-  if (budget !== null) {
-    const pct = Math.min((varSum / budget) * 100, 100);
-    const fill = document.getElementById('budgetBarFill');
-    fill.style.width = pct.toFixed(1) + '%';
-    fill.classList.remove('near', 'over');
-    if (varSum > budget)  fill.classList.add('over');
-    else if (pct >= 80)   fill.classList.add('near');
-    document.getElementById('budgetBarLabel').textContent =
-      `Variable Ausgaben: ${fmtEur(varSum)} / ${fmtEur(budget)}`;
-    document.getElementById('budgetBarPct').textContent = Math.round(pct) + ' %';
-    barWrap.hidden = false;
-  } else {
-    barWrap.hidden = true;
   }
 }
 
@@ -255,17 +331,29 @@ function renderList() {
     return;
   }
   entries.forEach(e => {
-    const li    = document.createElement('li');
-    const left  = document.createElement('div');
-    const date  = new Date(e.date).toLocaleDateString('de-DE');
-    const rem   = e.remarks ? `<div class="entry-remark">${escapeHtml(e.remarks)}</div>` : '';
+    const li   = document.createElement('li');
+    const left = document.createElement('div');
+    const date = new Date(e.date).toLocaleDateString('de-DE');
+    const rem  = e.remarks ? `<div class="entry-remark">${escapeHtml(e.remarks)}</div>` : '';
     left.innerHTML = `<strong>${escapeHtml(e.category)}</strong><div class="small">${date}</div>${rem}`;
+
     const right = document.createElement('div');
-    right.style.fontWeight = '500';
-    right.textContent = fmtEur(e.price);
+    right.className = 'entry-right';
+    right.innerHTML = `<span class="entry-amount">${fmtEur(e.price)}</span>
+      <button class="entry-del" data-id="${e.id}" title="Eintrag löschen">🗑</button>`;
+
     li.appendChild(left);
     li.appendChild(right);
     listEl.appendChild(li);
+  });
+
+  listEl.querySelectorAll('.entry-del').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!confirm('Eintrag löschen?')) return;
+      saveEntries(loadEntries().filter(e => String(e.id) !== btn.dataset.id));
+      renderList();
+      renderMonthSummary();
+    });
   });
 }
 
@@ -280,25 +368,84 @@ document.getElementById('nextMonthBtn').addEventListener('click', () => {
 // ── Analyse-Tab ────────────────────────────────────────────────────────────
 
 let analyseMonthOffset = 0;
+let donutChartInstance = null;
+
+const DONUT_COLORS = {
+  Fixkosten: '#185FA5',
+  Muss:      '#3B6D11',
+  Soll:      '#BA7517',
+  Kann:      '#993C1D',
+};
 
 function renderAnalyse() {
   const monthKey = getMonthKeyWithOffset(analyseMonthOffset);
   document.getElementById('analyseMonthLabel').textContent = monthLabel(monthKey);
 
-  const entries = loadEntries().filter(e => toMonthKey(new Date(e.date)) === monthKey);
-  const varSum  = entries.reduce((s, e) => s + Number(e.price), 0);
-  const fixSum  = getFixedTotal(monthKey);
-  const total   = varSum + fixSum;
-  const income  = getIncomeForMonth(monthKey);
-  const savings = income !== null ? income - total : null;
+  const entries  = loadEntries().filter(e => toMonthKey(new Date(e.date)) === monthKey);
+  const varSum   = entries.reduce((s, e) => s + Number(e.price), 0);
+  const fixSum   = getFixedTotal(monthKey);
+  const total    = varSum + fixSum;
+  const income   = getIncomeForMonth(monthKey);
+  const savings  = income !== null ? income - total : null;
 
-  document.getElementById('aFixed').textContent    = fmtEur(fixSum);
-  document.getElementById('aVariable').textContent = fmtEur(varSum);
-  document.getElementById('aTotal').textContent    = fmtEur(total);
+  // Category sums
+  const byCat = { Muss: 0, Soll: 0, Kann: 0 };
+  entries.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + Number(e.price); });
 
+  // Donut data: Fixkosten first, then variable cats
+  const labels = ['Fixkosten', 'Muss', 'Soll', 'Kann'];
+  const data   = [fixSum, byCat.Muss, byCat.Soll, byCat.Kann];
+  const colors = labels.map(l => DONUT_COLORS[l]);
+
+  // Centre total
+  document.getElementById('donutTotal').textContent = total > 0 ? fmtEur(total) : '0 €';
+
+  // Draw / update chart
+  const ctx = document.getElementById('donutChart').getContext('2d');
+  if (donutChartInstance) donutChartInstance.destroy();
+
+  donutChartInstance = new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels,
+      datasets: [{
+        data,
+        backgroundColor: colors,
+        borderWidth: 2,
+        borderColor: '#ffffff',
+        hoverOffset: 4,
+      }]
+    },
+    options: {
+      responsive: false,
+      cutout: '65%',
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ctx => ' ' + fmtEur(ctx.raw),
+          }
+        }
+      }
+    }
+  });
+
+  // Custom legend
+  const legendEl = document.getElementById('donutLegend');
+  legendEl.innerHTML = labels.map((lbl, i) =>
+    '<div class="donut-leg-item">' +
+      '<span class="donut-leg-sq" style="background:' + colors[i] + '"></span>' +
+      '<span class="donut-leg-name">' + lbl + '</span>' +
+      '<span class="donut-leg-amt">' + fmtEur(data[i]) + '</span>' +
+    '</div>'
+  ).join('');
+
+  // Summary rows
   const incEl = document.getElementById('aIncome');
   incEl.textContent = income !== null ? fmtEur(income) : '—';
   incEl.className = 'analyse-val' + (income !== null ? ' green' : '');
+
+  document.getElementById('aTotal').textContent = fmtEur(total);
 
   const savEl = document.getElementById('aSavings');
   if (savings !== null) {
@@ -308,32 +455,6 @@ function renderAnalyse() {
     savEl.textContent = '—';
     savEl.style.color = '';
   }
-
-  // Kategorie-Aufschlüsselung
-  const cats = {};
-  entries.forEach(e => {
-    cats[e.category] = (cats[e.category] || 0) + Number(e.price);
-  });
-  const catEl = document.getElementById('analyseCats');
-  catEl.innerHTML = '';
-  if (Object.keys(cats).length === 0) return;
-
-  const maxAmt = Math.max(...Object.values(cats));
-  Object.entries(cats)
-    .sort((a, b) => b[1] - a[1])
-    .forEach(([name, amt]) => {
-      const row = document.createElement('div');
-      row.className = 'analyse-cat-row';
-      const pct = maxAmt > 0 ? (amt / maxAmt) * 100 : 0;
-      row.innerHTML = `
-        <span class="analyse-cat-name">${escapeHtml(name)}</span>
-        <div class="analyse-cat-bar-bg">
-          <div class="analyse-cat-bar-fill" style="width:${pct.toFixed(1)}%"></div>
-        </div>
-        <span class="analyse-cat-amt">${fmtEur(amt)}</span>
-      `;
-      catEl.appendChild(row);
-    });
 }
 
 document.getElementById('prevMonthAnalyseBtn').addEventListener('click', () => {
@@ -355,7 +476,7 @@ const exportToEl       = document.getElementById('exportTo');
 const exportFilenameEl = document.getElementById('exportFilename');
 const exportCountEl    = document.getElementById('exportCount');
 
-const CATS = ['Basis', 'Extra', 'Luxus'];
+const CATS = ['Muss', 'Soll', 'Kann'];
 
 function q(s) {
   const str = String(s == null ? '' : s);
@@ -380,7 +501,7 @@ function buildCSVFlat(entries, monthKeys) {
 
   monthKeys.forEach(mk => {
     getFixedCostsForMonthExport(mk).forEach(f => {
-      const cat = f.category || 'Basis';
+      const cat = f.category || 'Muss';
       const note = 'gueltig ab ' + (f.validFrom || 'immer') + (f.endMonth ? ' bis ' + f.endMonth : '');
       lines.push([
         mk + '-01',
@@ -413,7 +534,7 @@ function buildCSVMonthly(entries, monthKeys) {
 
     const fixByCat = {};
     CATS.forEach(c => { fixByCat[c] = 0; });
-    fixItems.forEach(f => { const c = f.category || 'Basis'; fixByCat[c] = (fixByCat[c] || 0) + Number(f.amount); });
+    fixItems.forEach(f => { const c = f.category || 'Muss'; fixByCat[c] = (fixByCat[c] || 0) + Number(f.amount); });
 
     const varTotal   = CATS.reduce((s, c) => s + varByCat[c], 0);
     const totalOut   = fixTotal + varTotal;
@@ -520,12 +641,7 @@ document.getElementById('exportConfirmBtn').addEventListener('click', () => {
   const csv  = exportFormatEl.value === 'monthly'
     ? buildCSVMonthly(filtered, monthKeys)
     : buildCSVFlat(filtered, monthKeys);
-  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-  const url  = URL.createObjectURL(blob);
-  const a    = document.createElement('a');
-  a.href = url; a.download = exportFilenameEl.value || 'ausgaben.csv';
-  document.body.appendChild(a); a.click(); a.remove();
-  URL.revokeObjectURL(url);
+  downloadCsv(csv, exportFilenameEl.value || 'ausgaben.csv');
 });
 
 
@@ -649,7 +765,7 @@ function renderFixedList() {
 
       li.innerHTML =
         '<span class="fixed-name">' + escapeHtml(f.name) + ' ' + badge + '</span>' +
-        '<span class="fixed-cat cat-badge-' + (f.category || 'Basis').toLowerCase() + '">' + (f.category || 'Basis') + '</span>' +
+        '<span class="fixed-cat cat-badge-' + (f.category || 'Muss').toLowerCase() + '">' + (f.category || 'Muss') + '</span>' +
         '<span class="fixed-from">ab ' + (f.validFrom || '–') + '</span>' +
         '<span class="fixed-amt">' + fmtEur(f.amount) + '</span>' +
         '<span class="fixed-actions">' + buttons + '</span>';
@@ -697,7 +813,7 @@ document.getElementById('fixedAddBtn').addEventListener('click', () => {
   const name      = document.getElementById('fixedName').value.trim();
   const amount    = parseFloat(document.getElementById('fixedAmount').value);
   const rawFrom   = document.getElementById('fixedValidFrom').value.trim();
-  const category  = document.getElementById('fixedCategory').value || 'Basis';
+  const category  = document.getElementById('fixedCategory').value || 'Muss';
 
   if (!name) { alert('Bitte eine Bezeichnung eingeben.'); return; }
   if (!Number.isFinite(amount) || amount <= 0) { alert('Bitte einen gültigen Betrag eingeben.'); return; }
@@ -719,9 +835,9 @@ document.getElementById('fixedAddBtn').addEventListener('click', () => {
   document.getElementById('fixedName').value      = '';
   document.getElementById('fixedAmount').value    = '';
   document.getElementById('fixedValidFrom').value = '';
-  // Reset category buttons to Basis
+  // Reset category buttons to Muss
   document.querySelectorAll('.fixed-cat-btn').forEach((b, i) => b.classList.toggle('active', i === 0));
-  document.getElementById('fixedCategory').value = 'Basis';
+  document.getElementById('fixedCategory').value = 'Muss';
   renderFixedList();
   renderMonthSummary();
 });
@@ -752,7 +868,7 @@ document.querySelectorAll('.fixed-cat-btn').forEach(btn => {
 
 document.getElementById('saveBtn').addEventListener('click', () => {
   const price    = parseFloat(document.getElementById('price').value);
-  const category = catEl.value || 'Basis';
+  const category = catEl.value || 'Muss';
   const remarks  = document.getElementById('remarks').value.trim();
 
   if (!Number.isFinite(price) || price === 0) {
@@ -773,7 +889,7 @@ document.getElementById('saveBtn').addEventListener('click', () => {
   document.getElementById('price').value   = '';
   document.getElementById('remarks').value = '';
   document.querySelectorAll('.cat-btn').forEach((b, i) => b.classList.toggle('active', i === 0));
-  catEl.value = 'Basis';
+  catEl.value = 'Muss';
 
   renderMonthSummary();
 });
@@ -788,22 +904,44 @@ function markiereAlsExportiert(monthKey) {
   if (!liste.includes(monthKey)) { liste.push(monthKey); localStorage.setItem(KEY_EXPORTED, JSON.stringify(liste)); }
 }
 
-function exportAndMail(monthKey, entries) {
-  const csv      = buildCSV(entries, [monthKey]);
-  const blob     = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url      = URL.createObjectURL(blob);
-  const filename = `ausgaben-${monthKey}.csv`;
-  const a        = document.createElement('a');
+/**
+ * Lädt eine CSV-Datei herunter (mit BOM, damit Excel Umlaute richtig liest).
+ */
+function downloadCsv(csv, filename) {
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
   a.href = url; a.download = filename;
   document.body.appendChild(a); a.click(); a.remove();
-  URL.revokeObjectURL(url);
+  // Erst später freigeben, sonst bricht der Download in manchen Browsern ab.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
-  const subject = encodeURIComponent(`Ausgaben ${monthLabel(monthKey)}`);
-  const body    = encodeURIComponent(
-    `Hallo,\n\nim Anhang findest du die Ausgaben für ${monthLabel(monthKey)}.\n` +
-    `Die CSV-Datei "${filename}" liegt in deinem Download-Ordner.\n\nViele Grüße`
-  );
-  window.location.href = `mailto:?subject=${subject}&body=${body}`;
+/**
+ * Öffnet das Teilen-Menü des Geräts (Mail, Messenger, Drive …) mit der CSV
+ * als Anhang. Wo das nicht geht (v. a. am Desktop), wird sie heruntergeladen.
+ * Ein Web-App kann per mailto: keine Anhänge mitschicken, daher dieser Weg.
+ * Gibt false zurück, wenn der Nutzer das Teilen abbricht.
+ */
+async function shareOrDownloadCsv(csv, filename, title) {
+  const file = new File(['\uFEFF' + csv], filename, { type: 'text/csv' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title });
+      return true;
+    } catch (err) {
+      if (err.name === 'AbortError') return false;
+      console.warn('[finapp] Teilen fehlgeschlagen, lade stattdessen herunter:', err);
+    }
+  }
+  downloadCsv(csv, filename);
+  return true;
+}
+
+async function exportMonth(monthKey, entries) {
+  const csv  = buildCSVFlat(entries, [monthKey]);
+  const done = await shareOrDownloadCsv(csv, `ausgaben-${monthKey}.csv`, `Ausgaben ${monthLabel(monthKey)}`);
+  if (!done) return;  // abgebrochen: Banner bleibt, Monat nicht als exportiert markieren
   markiereAlsExportiert(monthKey);
   document.getElementById('monthBanner').hidden = true;
 }
@@ -818,7 +956,7 @@ function pruefeMonatsExport() {
   const summe = eintraege.reduce((s, e) => s + Number(e.price), 0).toFixed(2);
   document.getElementById('bannerText').textContent =
     `${monthLabel(vormonatKey)}: ${eintraege.length} Einträge, ${summe} € – noch nicht exportiert.`;
-  document.getElementById('bannerExportBtn').onclick = () => exportAndMail(vormonatKey, eintraege);
+  document.getElementById('bannerExportBtn').onclick = () => exportMonth(vormonatKey, eintraege);
   document.getElementById('bannerSkipBtn').onclick   = () => {
     markiereAlsExportiert(vormonatKey);
     document.getElementById('monthBanner').hidden = true;
