@@ -1,5 +1,5 @@
-// Built: 2026-05-10T08:58:00Z
-const CACHE = 'pwacache-2026-05-10T08:58:00Z';
+// Built: 2026-12-15T20:20:00Z
+const CACHE = 'pwacache-2026-12-15T20:20:00Z';
 const ASSETS = [
   '.', 'index.html', 'styles.css', 'app.js',
   'manifest.json', 'icon-192.png', 'icon-512.png', 'chart.umd.js'

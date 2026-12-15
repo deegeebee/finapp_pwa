@@ -589,12 +589,7 @@ document.getElementById('exportConfirmBtn').addEventListener('click', () => {
   const csv  = exportFormatEl.value === 'monthly'
     ? buildCSVMonthly(filtered, monthKeys)
     : buildCSVFlat(filtered, monthKeys);
-  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-  const url  = URL.createObjectURL(blob);
-  const a    = document.createElement('a');
-  a.href = url; a.download = exportFilenameEl.value || 'ausgaben.csv';
-  document.body.appendChild(a); a.click(); a.remove();
-  URL.revokeObjectURL(url);
+  downloadCsv(csv, exportFilenameEl.value || 'ausgaben.csv');
 });
 
 
@@ -857,22 +852,44 @@ function markiereAlsExportiert(monthKey) {
   if (!liste.includes(monthKey)) { liste.push(monthKey); localStorage.setItem(KEY_EXPORTED, JSON.stringify(liste)); }
 }
 
-function exportAndMail(monthKey, entries) {
-  const csv      = buildCSV(entries, [monthKey]);
-  const blob     = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url      = URL.createObjectURL(blob);
-  const filename = `ausgaben-${monthKey}.csv`;
-  const a        = document.createElement('a');
+/**
+ * Lädt eine CSV-Datei herunter (mit BOM, damit Excel Umlaute richtig liest).
+ */
+function downloadCsv(csv, filename) {
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
   a.href = url; a.download = filename;
   document.body.appendChild(a); a.click(); a.remove();
-  URL.revokeObjectURL(url);
+  // Erst später freigeben, sonst bricht der Download in manchen Browsern ab.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
-  const subject = encodeURIComponent(`Ausgaben ${monthLabel(monthKey)}`);
-  const body    = encodeURIComponent(
-    `Hallo,\n\nim Anhang findest du die Ausgaben für ${monthLabel(monthKey)}.\n` +
-    `Die CSV-Datei "${filename}" liegt in deinem Download-Ordner.\n\nViele Grüße`
-  );
-  window.location.href = `mailto:?subject=${subject}&body=${body}`;
+/**
+ * Öffnet das Teilen-Menü des Geräts (Mail, Messenger, Drive …) mit der CSV
+ * als Anhang. Wo das nicht geht (v. a. am Desktop), wird sie heruntergeladen.
+ * Ein Web-App kann per mailto: keine Anhänge mitschicken, daher dieser Weg.
+ * Gibt false zurück, wenn der Nutzer das Teilen abbricht.
+ */
+async function shareOrDownloadCsv(csv, filename, title) {
+  const file = new File(['\uFEFF' + csv], filename, { type: 'text/csv' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title });
+      return true;
+    } catch (err) {
+      if (err.name === 'AbortError') return false;
+      console.warn('[finapp] Teilen fehlgeschlagen, lade stattdessen herunter:', err);
+    }
+  }
+  downloadCsv(csv, filename);
+  return true;
+}
+
+async function exportMonth(monthKey, entries) {
+  const csv  = buildCSVFlat(entries, [monthKey]);
+  const done = await shareOrDownloadCsv(csv, `ausgaben-${monthKey}.csv`, `Ausgaben ${monthLabel(monthKey)}`);
+  if (!done) return;  // abgebrochen: Banner bleibt, Monat nicht als exportiert markieren
   markiereAlsExportiert(monthKey);
   document.getElementById('monthBanner').hidden = true;
 }
@@ -887,7 +904,7 @@ function pruefeMonatsExport() {
   const summe = eintraege.reduce((s, e) => s + Number(e.price), 0).toFixed(2);
   document.getElementById('bannerText').textContent =
     `${monthLabel(vormonatKey)}: ${eintraege.length} Einträge, ${summe} € – noch nicht exportiert.`;
-  document.getElementById('bannerExportBtn').onclick = () => exportAndMail(vormonatKey, eintraege);
+  document.getElementById('bannerExportBtn').onclick = () => exportMonth(vormonatKey, eintraege);
   document.getElementById('bannerSkipBtn').onclick   = () => {
     markiereAlsExportiert(vormonatKey);
     document.getElementById('monthBanner').hidden = true;
