@@ -727,3 +727,7 @@ body.dark .fixed-change { border-color: #6b9cff; color: #6b9cff; }
 body.dark .fixed-end { border-color: #e05444; color: #e05444; }
 body.dark .fixed-history { color: #999; }
 body.dark .link-danger { color: #e05444; }
+
+/* ── Verschlüsselte ZIP ──────────────────────────────────────────────────── */
+.zip-toggle { display: flex; gap: 8px; align-items: center; }
+.zip-toggle input { width: auto; margin: 0; flex-shrink: 0; }

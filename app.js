@@ -61,7 +61,7 @@ const KEY_LAST_BACKUP = KEY_PREFIX + 'last_backup';
 })();
 
 // ── Version ────────────────────────────────────────────────────────────────
-const APP_VERSION = 'built: 2026-12-15T23:00:00Z';
+const APP_VERSION = 'built: 2026-12-16T00:30:00Z';
 
 // ── Hilfsfunktionen ────────────────────────────────────────────────────────
 
@@ -846,14 +846,15 @@ exportFormatEl.addEventListener('change', () => { updateFilename(); updateExport
 exportFromEl.addEventListener('change',   () => { updateFilename(); updateExportPreview(); });
 exportToEl.addEventListener('change',     () => { updateFilename(); updateExportPreview(); });
 
-document.getElementById('exportConfirmBtn').addEventListener('click', () => {
+document.getElementById('exportConfirmBtn').addEventListener('click', async () => {
   const { filtered, monthKeys } = updateExportPreview();
   if (filtered.length === 0 && monthKeys.length === 0) { toast('Keine Einträge im gewählten Zeitraum.', { error: true }); return; }
   const csv  = exportFormatEl.value === 'monthly'
     ? buildCSVMonthly(filtered, monthKeys)
     : buildCSVFlat(filtered, monthKeys);
-  downloadCsv(csv, exportFilenameEl.value || 'ausgaben.csv');
-  toast('CSV exportiert.');
+  // Verschlüsselte ZIP oder reine CSV, siehe csvzip.js
+  const done = await exportCsvMaybeZip(csv, exportFilenameEl.value || 'ausgaben.csv');
+  if (done) toast(zipToggleEl.checked ? 'Verschlüsselte ZIP exportiert.' : 'CSV exportiert.');
 });
 
 
@@ -1333,7 +1334,7 @@ async function shareOrDownloadFile(content, filename, type, title) {
 
 async function exportMonth(monthKey, entries) {
   const csv  = buildCSVFlat(entries, [monthKey]);
-  const done = await shareOrDownloadCsv(csv, `ausgaben-${monthKey}.csv`, `Ausgaben ${monthLabel(monthKey)}`);
+  const done = await exportCsvMaybeZip(csv, `ausgaben-${monthKey}.csv`, { share: true, title: `Ausgaben ${monthLabel(monthKey)}` });
   if (!done) return;  // abgebrochen: Banner bleibt, Monat nicht als exportiert markieren
   markiereAlsExportiert(monthKey);
   document.getElementById('monthBanner').hidden = true;
