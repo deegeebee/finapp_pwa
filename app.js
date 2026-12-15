@@ -1,10 +1,62 @@
 // ── localStorage-Keys ──────────────────────────────────────────────────────
-const KEY          = 'expenses_v1';
-const KEY_EXPORTED = 'exported_months';
-const KEY_THEME    = 'theme';
-const KEY_BUDGET   = 'budget_monthly';
-const KEY_INCOME   = 'income_v1';       // { 'YYYY-MM': amount }
-const KEY_FIXED    = 'fixed_costs_v1';  // [{ id, name, amount }]
+// Alle Keys tragen das Präfix 'finapp:', weil sich alle Apps unter
+// deegeebee.github.io denselben localStorage teilen (Scope = Origin, nicht Pfad).
+const KEY_PREFIX   = 'finapp:';
+const KEY          = KEY_PREFIX + 'expenses_v1';
+const KEY_EXPORTED = KEY_PREFIX + 'exported_months';
+const KEY_THEME    = KEY_PREFIX + 'theme';
+const KEY_BUDGET   = KEY_PREFIX + 'budget_monthly';
+const KEY_INCOME   = KEY_PREFIX + 'income_v1';       // { 'YYYY-MM': amount }
+const KEY_FIXED    = KEY_PREFIX + 'fixed_costs_v1';  // [{ id, name, amount }]
+const KEY_MIGRATED = KEY_PREFIX + 'migrated_v1';
+
+// ── Einmalige Migration der alten, ungepräfixten Keys ──────────────────────
+// Alte Werte werden nur übernommen, wenn sie nach Daten dieser App aussehen
+// (andere PWAs auf derselben Origin könnten die Keys überschrieben haben)
+// und der neue Key noch leer ist. Die alten Keys bleiben unangetastet, da sie
+// auch einer anderen App gehören könnten.
+(function migrateLegacyKeys() {
+  try {
+    if (localStorage.getItem(KEY_MIGRATED)) return;
+
+    const isMonth   = v => typeof v === 'string' && /^\d{4}-\d{2}$/.test(v);
+    const isObj     = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const isPosNum  = v => Number.isFinite(parseFloat(v)) && parseFloat(v) > 0;
+    const parseJson = raw => { try { return JSON.parse(raw); } catch { return undefined; } };
+
+    const legacy = [
+      { from: 'expenses_v1', to: KEY, valid: raw => {
+          const v = parseJson(raw);
+          return Array.isArray(v) && v.every(e => isObj(e) && 'id' in e && typeof e.date === 'string' && Number.isFinite(Number(e.price)));
+        } },
+      { from: 'exported_months', to: KEY_EXPORTED, valid: raw => {
+          const v = parseJson(raw);
+          return Array.isArray(v) && v.every(isMonth);
+        } },
+      { from: 'theme', to: KEY_THEME, valid: raw => raw === 'dark' || raw === 'light' },
+      { from: 'budget_monthly', to: KEY_BUDGET, valid: raw => isPosNum(raw) },
+      { from: 'income_v1', to: KEY_INCOME, valid: raw => {
+          const v = parseJson(raw);
+          return isObj(v) && Object.entries(v).every(([k, val]) => isMonth(k) && Number.isFinite(parseFloat(val)));
+        } },
+      { from: 'fixed_costs_v1', to: KEY_FIXED, valid: raw => {
+          const v = parseJson(raw);
+          return Array.isArray(v) && v.every(f => isObj(f) && 'id' in f && typeof f.name === 'string' && Number.isFinite(Number(f.amount)));
+        } },
+    ];
+
+    for (const { from, to, valid } of legacy) {
+      const raw = localStorage.getItem(from);
+      if (raw === null || localStorage.getItem(to) !== null) continue;
+      if (valid(raw)) localStorage.setItem(to, raw);
+      else console.warn(`[finapp] Alter Key "${from}" sieht nicht nach Daten dieser App aus – nicht übernommen.`);
+    }
+
+    localStorage.setItem(KEY_MIGRATED, new Date().toISOString());
+  } catch (err) {
+    console.error('[finapp] Migration der localStorage-Keys fehlgeschlagen:', err);
+  }
+})();
 
 // ── Version ────────────────────────────────────────────────────────────────
 const APP_VERSION = 'built: 2026-05-08T00:00:00Z';
