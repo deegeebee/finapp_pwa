@@ -488,7 +488,8 @@ body:not(.light) .fixed-total-row       { border-color: #444; }
   margin-top: 8px;
 }
 .fixed-add-row input { margin: 0; }
-.fixed-add-row button {
+/* nur der Hinzufügen-Button, nicht die Kategorie-Buttons */
+.fixed-add-row > button {
   grid-column: 1 / -1;
   padding: 9px;
   background: #2563eb;
@@ -671,3 +672,58 @@ body.dark .toast.error { background: #e05444; color: #fff; }
   body:not(.light) .toast .toast-action { color: #1d4ed8; }
   body:not(.light) .toast.error { background: #e05444; color: #fff; }
 }
+
+/* ── Fixkosten mit Preisverlauf ──────────────────────────────────────────── */
+.fixed-list li.fixed-item {
+  display: block;
+  padding: 8px 0;
+}
+.fixed-item .fixed-row { display: flex; align-items: center; gap: 8px; }
+.fixed-item .fixed-row2 { margin-top: 2px; }
+.fixed-item .fixed-meta { flex: 1; font-size: 0.75rem; color: #888; }
+.fixed-item.ended .fixed-name,
+.fixed-item.ended .fixed-amt,
+.fixed-item.ended .fixed-cat { opacity: 0.5; }
+.fixed-list .fixed-actions { align-items: center; gap: 6px; }
+.fixed-change {
+  background: none;
+  border: 1px solid #2563eb;
+  color: #2563eb;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.fixed-end {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 1px solid #c0392b;
+  color: #c0392b;
+  border-radius: 6px;
+  padding: 3px 5px;
+  line-height: 0;
+}
+.fixed-history { margin-top: 4px; font-size: 0.78rem; color: #666; }
+.fixed-history summary { cursor: pointer; }
+.fixed-history ul { list-style: none; padding: 0; margin: 4px 0 0; }
+.fixed-list .fixed-history li {
+  display: flex; align-items: center; gap: 8px;
+  padding: 2px 0 2px 12px; border: none; font-size: 0.78rem;
+}
+.fixed-history li span:first-child { flex: 1; }
+.fixed-version-del {
+  background: none; border: none; color: #aaa; font-size: 0.8rem; padding: 0 4px;
+}
+.fixed-from-label { font-size: 0.8rem; grid-column: 1 / -1; }
+.fixed-add-row .cat-label,
+.fixed-add-row .cat-buttons { grid-column: 1 / -1; }
+.link-danger {
+  background: none; border: none; padding: 0;
+  color: #c0392b; font-size: 0.8rem; text-align: left; text-decoration: underline;
+}
+body.dark .fixed-change { border-color: #6b9cff; color: #6b9cff; }
+body.dark .fixed-end { border-color: #e05444; color: #e05444; }
+body.dark .fixed-history { color: #999; }
+body.dark .link-danger { color: #e05444; }
