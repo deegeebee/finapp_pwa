@@ -478,15 +478,25 @@ const exportCountEl    = document.getElementById('exportCount');
 
 const CATS = ['Muss', 'Soll', 'Kann'];
 
+// CSV im deutschen Format, damit LibreOffice Calc / Excel mit deutscher
+// Spracheinstellung die Datei direkt richtig einlesen:
+// Semikolon als Trennzeichen, Dezimalkomma bei Beträgen, Datum als JJJJ-MM-TT.
+const CSV_SEP = ';';
+
 function q(s) {
   const str = String(s == null ? '' : s);
-  return str.includes(',') || str.includes('"') || str.includes('\n')
+  return /[;,"\r\n]/.test(str)
     ? '"' + str.replace(/"/g, '""') + '"' : str;
+}
+
+/** Betrag mit Dezimalkomma, ohne Tausenderpunkt: 1234.5 → "1234,50" */
+function num(v) {
+  return Number(v).toFixed(2).replace('.', ',');
 }
 
 // Option 2: flache Tabelle, eine Zeile pro Buchung/Fixkostenposition pro Monat
 function buildCSVFlat(entries, monthKeys) {
-  const lines = ['Datum,Monat,Typ,Kategorie,Position/Anmerkung,Betrag'];
+  const lines = ['Datum;Monat;Typ;Kategorie;Position/Anmerkung;Betrag'];
 
   entries.forEach(e => {
     lines.push([
@@ -495,8 +505,8 @@ function buildCSVFlat(entries, monthKeys) {
       'variabel',
       q(e.category),
       q(e.remarks || ''),
-      Number(e.price).toFixed(2)
-    ].join(','));
+      num(e.price)
+    ].join(CSV_SEP));
   });
 
   monthKeys.forEach(mk => {
@@ -508,10 +518,16 @@ function buildCSVFlat(entries, monthKeys) {
         mk,
         'fix',
         q(cat),
-        q(f.name) + ' (' + note + ')',
-        Number(f.amount).toFixed(2)
-      ].join(','));
+        q(f.name + ' (' + note + ')'),
+        num(f.amount)
+      ].join(CSV_SEP));
     });
+
+    // Einnahmen des Monats als eigene Zeile (Typ „Einnahme“)
+    const income = getIncomeForMonth(mk);
+    if (income !== null) {
+      lines.push([mk + '-01', mk, 'Einnahme', '', 'Netto-Einnahmen', num(income)].join(CSV_SEP));
+    }
   });
 
   return lines.join('\n');
@@ -520,7 +536,7 @@ function buildCSVFlat(entries, monthKeys) {
 // Option 3: eine Zeile pro Monat, Spalten für jede Kategorie (fix + variabel zusammen)
 function buildCSVMonthly(entries, monthKeys) {
   const header = ['Monat', 'Einnahmen', 'Fixkosten_gesamt', ...CATS.map(c => 'Variabel_' + c), ...CATS.map(c => 'Fix_' + c), 'Ausgaben_gesamt', 'Ersparnis'];
-  const lines  = [header.join(',')];
+  const lines  = [header.join(CSV_SEP)];
 
   monthKeys.forEach(mk => {
     const income     = getIncomeForMonth(mk) || '';
@@ -538,17 +554,17 @@ function buildCSVMonthly(entries, monthKeys) {
 
     const varTotal   = CATS.reduce((s, c) => s + varByCat[c], 0);
     const totalOut   = fixTotal + varTotal;
-    const savings    = income !== '' ? (income - totalOut).toFixed(2) : '';
+    const savings    = income !== '' ? num(income - totalOut) : '';
 
     lines.push([
       mk,
-      income !== '' ? Number(income).toFixed(2) : '',
-      fixTotal.toFixed(2),
-      ...CATS.map(c => varByCat[c].toFixed(2)),
-      ...CATS.map(c => fixByCat[c].toFixed(2)),
-      totalOut.toFixed(2),
+      income !== '' ? num(income) : '',
+      num(fixTotal),
+      ...CATS.map(c => num(varByCat[c])),
+      ...CATS.map(c => num(fixByCat[c])),
+      num(totalOut),
       savings
-    ].join(','));
+    ].join(CSV_SEP));
   });
 
   return lines.join('\n');
