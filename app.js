@@ -59,7 +59,7 @@ const KEY_MIGRATED = KEY_PREFIX + 'migrated_v1';
 })();
 
 // ── Version ────────────────────────────────────────────────────────────────
-const APP_VERSION = 'built: 2026-05-08T00:00:00Z';
+const APP_VERSION = 'built: 2026-12-15T22:00:00Z';
 
 // ── Hilfsfunktionen ────────────────────────────────────────────────────────
 
@@ -201,6 +201,7 @@ function initTheme() {
 
 document.getElementById('themeBtn').addEventListener('click', () => {
   applyTheme(document.body.classList.contains('dark') ? 'light' : 'dark');
+  if (currentTab === 'analyse') renderAnalyse();  // Donut-Fugen an neue Farbe anpassen
 });
 
 // ── Tab-Navigation ─────────────────────────────────────────────────────────
@@ -412,7 +413,8 @@ function renderAnalyse() {
         data,
         backgroundColor: colors,
         borderWidth: 2,
-        borderColor: '#ffffff',
+        // Ringfugen in der Kartenfarbe, damit sie auch im Dark Mode passen
+        borderColor: getComputedStyle(document.getElementById('analyseCard')).backgroundColor,
         hoverOffset: 4,
       }]
     },
@@ -846,9 +848,13 @@ document.getElementById('fixedAddBtn').addEventListener('click', () => {
 
 const catEl = document.getElementById('category');
 
-document.querySelectorAll('.cat-btn').forEach(btn => {
+// Nur die Buttons im Erfassen-Formular: die Fixkosten-Buttons tragen ebenfalls
+// die Klasse .cat-btn und haben einen eigenen Handler (siehe unten).
+const expenseCatBtns = document.querySelectorAll('#categoryButtons .cat-btn');
+
+expenseCatBtns.forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
+    expenseCatBtns.forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     catEl.value = btn.dataset.value;
   });
@@ -888,7 +894,7 @@ document.getElementById('saveBtn').addEventListener('click', () => {
 
   document.getElementById('price').value   = '';
   document.getElementById('remarks').value = '';
-  document.querySelectorAll('.cat-btn').forEach((b, i) => b.classList.toggle('active', i === 0));
+  expenseCatBtns.forEach((b, i) => b.classList.toggle('active', i === 0));
   catEl.value = 'Muss';
 
   renderMonthSummary();
