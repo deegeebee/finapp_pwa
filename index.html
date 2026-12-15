@@ -199,12 +199,14 @@
       <!-- Fixkosten -->
       <div class="card" style="margin-top:12px">
         <h3 class="card-title">Fixkosten</h3>
-        <p class="small hint-text">Einmalig pflegen – werden automatisch jeden Monat gezählt.</p>
+        <p class="small hint-text">Einmal anlegen – wird jeden Monat gezählt. Preisänderung mit „Ändern ab…“, Ende mit dem Mülleimer. Frühere Monate bleiben dabei unverändert.</p>
         <ul id="fixedList" class="fixed-list"></ul>
         <div class="fixed-add-row">
           <input type="text" id="fixedName" placeholder="Bezeichnung (z.B. Miete)" />
           <input type="number" id="fixedAmount" step="0.01" inputmode="decimal" placeholder="Betrag (€)" />
-          <input type="text" id="fixedValidFrom" placeholder="Gültig ab (JJJJ-MM)" maxlength="7" />
+          <label class="fixed-from-label">Gültig ab
+            <input type="month" id="fixedValidFrom" placeholder="JJJJ-MM" />
+          </label>
           <div class="cat-label" style="margin-top:6px">Kategorie</div>
           <div class="cat-buttons" style="gap:6px">
             <button type="button" class="cat-btn fixed-cat-btn cat-rot active" data-value="Muss">Muss</button>
@@ -214,7 +216,6 @@
           <input type="hidden" id="fixedCategory" value="Muss" />
           <button id="fixedAddBtn" class="btn-primary">Fixkosten hinzufügen</button>
         </div>
-        <p class="hint-text" style="margin-top:4px">„Gültig ab" im Format JJJJ-MM, z.B. 2026-05. Leer lassen = ab sofort.</p>
       </div>
 
       <!-- Daten -->
@@ -261,6 +262,55 @@
         <button type="button" id="editCancelBtn" class="btn-secondary">Abbrechen</button>
         <button type="submit" id="editSaveBtn" class="btn-primary">Speichern</button>
       </div>
+    </form>
+  </dialog>
+
+  <!-- ── Fixkosten: Ändern ab… ── -->
+  <dialog id="fixedChangeDialog" class="edit-dialog">
+    <form id="fcForm" method="dialog" class="form">
+      <h3 class="card-title" id="fcTitle">Fixkosten ändern</h3>
+      <p class="small hint-text">Der neue Betrag gilt ab dem gewählten Monat. Frühere Monate behalten ihren Betrag.</p>
+      <label>Neuer Betrag (€)
+        <input id="fcAmount" type="number" step="0.01" inputmode="decimal" />
+      </label>
+      <label>Gültig ab
+        <input id="fcFrom" type="month" placeholder="JJJJ-MM" />
+      </label>
+      <label>Bezeichnung
+        <input id="fcName" type="text" />
+      </label>
+      <div class="cat-label">Kategorie</div>
+      <div class="cat-buttons" id="fcCategoryButtons">
+        <button type="button" class="cat-btn cat-rot" data-value="Muss">Muss</button>
+        <button type="button" class="cat-btn cat-gelb" data-value="Soll">Soll</button>
+        <button type="button" class="cat-btn cat-gruen" data-value="Kann">Kann</button>
+      </div>
+      <p class="hint-text">Bezeichnung und Kategorie gelten für alle Monate.</p>
+      <div class="buttons edit-buttons">
+        <span style="flex:1"></span>
+        <button type="button" id="fcCancelBtn" class="btn-secondary">Abbrechen</button>
+        <button type="submit" class="btn-primary">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ── Fixkosten: Zahlung beenden (Mülleimer) ── -->
+  <dialog id="fixedEndDialog" class="edit-dialog">
+    <form id="feForm" method="dialog" class="form">
+      <h3 class="card-title">Zahlung beenden</h3>
+      <p class="small">„<span id="feName"></span>“ wird ab dem gewählten Monat nicht mehr gezählt.
+        Alle Monate davor bleiben unverändert in Übersicht, Analyse und Export.</p>
+      <label>Nicht mehr zählen ab
+        <input id="feMonth" type="month" placeholder="JJJJ-MM" />
+      </label>
+      <div class="buttons edit-buttons">
+        <button type="button" id="feResumeBtn" class="btn-secondary" hidden>Weiterlaufen lassen</button>
+        <span style="flex:1"></span>
+        <button type="button" id="feCancelBtn" class="btn-secondary">Abbrechen</button>
+        <button type="submit" class="btn-danger">Beenden</button>
+      </div>
+      <hr class="sum-divider" />
+      <button type="button" id="feDeleteBtn" class="link-danger">Komplett löschen – nur bei Tippfehlern, entfernt die Zahlung auch aus allen früheren Monaten</button>
     </form>
   </dialog>
 

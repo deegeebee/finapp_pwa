@@ -7,7 +7,8 @@ const KEY_EXPORTED = KEY_PREFIX + 'exported_months';
 const KEY_THEME    = KEY_PREFIX + 'theme';
 const KEY_BUDGET   = KEY_PREFIX + 'budget_monthly';
 const KEY_INCOME   = KEY_PREFIX + 'income_v1';       // { 'YYYY-MM': amount }
-const KEY_FIXED    = KEY_PREFIX + 'fixed_costs_v1';  // [{ id, name, amount }]
+const KEY_FIXED    = KEY_PREFIX + 'fixed_costs_v1';  // alt: [{ id, name, amount, validFrom, endMonth }] – nur noch Quelle der Umstellung
+const KEY_FIXED_V2 = KEY_PREFIX + 'fixed_items_v2';  // [{ id, name, category, interval, endMonth, versions: [{ from, amount }] }]
 const KEY_MIGRATED = KEY_PREFIX + 'migrated_v1';
 const KEY_LAST_BACKUP = KEY_PREFIX + 'last_backup';
 
@@ -60,7 +61,7 @@ const KEY_LAST_BACKUP = KEY_PREFIX + 'last_backup';
 })();
 
 // ── Version ────────────────────────────────────────────────────────────────
-const APP_VERSION = 'built: 2026-12-15T22:30:00Z';
+const APP_VERSION = 'built: 2026-12-15T23:00:00Z';
 
 // ── Hilfsfunktionen ────────────────────────────────────────────────────────
 
@@ -195,51 +196,106 @@ function setIncomeForMonth(monthKey, val) {
   saveIncomeMap(map);
 }
 
-function loadFixedCosts() {
-  try { return JSON.parse(localStorage.getItem(KEY_FIXED) || '[]'); }
-  catch { return []; }
-}
-function saveFixedCosts(arr) {
-  localStorage.setItem(KEY_FIXED, JSON.stringify(arr));
+// ── Fixkosten / wiederkehrende Zahlungen ───────────────────────────────────
+// Jede Zahlung ist EIN Eintrag mit einer Preisliste (versions), aufsteigend
+// nach Monat sortiert. Eine Preisänderung fügt nur eine Version hinzu, daher
+// ändern sich frühere Monate nie. endMonth gilt für die ganze Zahlung: erster
+// Monat, in dem sie nicht mehr gezählt wird. from '' = „seit Beginn“.
+
+function sortVersions(item) {
+  item.versions.sort((a, b) => (a.from || '').localeCompare(b.from || ''));
+  return item;
 }
 
 /**
- * Gibt für einen Monat (YYYY-MM) die gültigen Fixkosten zurück.
- * Pro eindeutigem Namen wird der neueste Eintrag genommen,
- * dessen validFrom ≤ monthKey ist. Einträge ohne validFrom gelten immer.
- * Einträge mit endMonth ≤ monthKey werden als gekündigt ausgeschlossen.
+ * Wandelt das alte Format (ein Eintrag pro Name und Preis) in das neue um.
+ * Ergebnis je Monat bleibt gleich, bis auf einen Fehler des alten Formats:
+ * Wurde nur der neueste Preis gekündigt, zählte danach wieder der alte Preis.
+ */
+function migrateFixedV1(list) {
+  if (!Array.isArray(list)) return [];
+  const groups = new Map();
+  list.forEach(f => {
+    if (!f || typeof f.name !== 'string' || !Number.isFinite(Number(f.amount))) return;
+    if (!groups.has(f.name)) groups.set(f.name, []);
+    groups.get(f.name).push(f);
+  });
+
+  const usedIds = new Set();
+  return [...groups.values()].map(g => {
+    g.sort((a, b) => (a.validFrom || '').localeCompare(b.validFrom || '') || Number(a.id) - Number(b.id));
+    const last = g[g.length - 1];
+    const versions = [];
+    const setVersion = (from, amount) => {
+      const v = versions.find(x => x.from === from);
+      if (v) v.amount = amount; else versions.push({ from, amount });
+    };
+    g.forEach(f => setVersion(f.validFrom || '', Number(f.amount)));
+
+    // Ältere Preise mit eigenem Enddatum vor dem nächsten Preis: Lücke als 0 € übernehmen
+    g.forEach((f, idx) => {
+      if (f === last || !f.endMonth) return;
+      const from     = f.validFrom || '';
+      const nextFrom = g.slice(idx + 1).map(x => x.validFrom || '').find(x => x > from);
+      if (nextFrom && nextFrom <= f.endMonth) return;
+      if (!versions.some(v => v.from === f.endMonth)) versions.push({ from: f.endMonth, amount: 0 });
+    });
+
+    let id = Number(g[0].id);
+    if (!Number.isFinite(id) || usedIds.has(id)) id = Date.now() + usedIds.size;
+    usedIds.add(id);
+    return sortVersions({
+      id,
+      name: g[0].name,
+      category: last.category || 'Muss',
+      interval: 'monthly',
+      endMonth: last.endMonth || null,
+      versions,
+    });
+  });
+}
+
+function loadFixedItems() {
+  const raw = localStorage.getItem(KEY_FIXED_V2);
+  if (raw !== null) {
+    try { return JSON.parse(raw); } catch { return []; }
+  }
+  // Einmalige Umstellung (auch nach dem Laden einer alten Sicherung).
+  // Der alte Key bleibt als Sicherheitskopie unangetastet.
+  const legacy = localStorage.getItem(KEY_FIXED);
+  if (legacy === null) return [];
+  let items = [];
+  try { items = migrateFixedV1(JSON.parse(legacy)); } catch { items = []; }
+  saveFixedItems(items);
+  return items;
+}
+function saveFixedItems(items) {
+  localStorage.setItem(KEY_FIXED_V2, JSON.stringify(items));
+}
+
+/** Gültige Preisversion einer Zahlung im Monat, oder null. */
+function versionForMonth(item, monthKey) {
+  if (item.endMonth && item.endMonth <= monthKey) return null;
+  let cur = null;
+  item.versions.forEach(v => { if ((v.from || '0000-00') <= monthKey) cur = v; });
+  return cur;
+}
+
+/**
+ * Fixkosten eines Monats (YYYY-MM) als flache Liste für Summen und Export:
+ * [{ id, name, category, amount, validFrom, endMonth }]
  */
 function getFixedCostsForMonth(monthKey) {
-  const all = loadFixedCosts();
-  const best = {};
-  all.forEach(f => {
-    const from = f.validFrom || '0000-00';
-    if (from > monthKey) return;                        // noch nicht gültig
-    if (f.endMonth && f.endMonth <= monthKey) return;   // bereits gekündigt
-    if (!best[f.name] || from > (best[f.name].validFrom || '0000-00')) {
-      best[f.name] = f;
-    }
-  });
-  return Object.values(best);
+  return loadFixedItems().map(it => {
+    const v = versionForMonth(it, monthKey);
+    if (!v || !(Number(v.amount) > 0)) return null;
+    return { id: it.id, name: it.name, category: it.category || 'Muss',
+             amount: Number(v.amount), validFrom: v.from, endMonth: it.endMonth };
+  }).filter(Boolean);
 }
 
-/**
- * Für den CSV-Export: alle Fixkosten die in monthKey aktiv waren,
- * inklusive später gekündigter Positionen.
- */
-function getFixedCostsForMonthExport(monthKey) {
-  const all = loadFixedCosts();
-  const best = {};
-  all.forEach(f => {
-    const from = f.validFrom || '0000-00';
-    if (from > monthKey) return;                        // noch nicht gültig
-    if (f.endMonth && f.endMonth <= monthKey) return;   // in diesem Monat schon weg
-    if (!best[f.name] || from > (best[f.name].validFrom || '0000-00')) {
-      best[f.name] = f;
-    }
-  });
-  return Object.values(best);
-}
+// Für den CSV-Export identisch: Monate vor dem Ende enthalten die Zahlung weiterhin.
+const getFixedCostsForMonthExport = getFixedCostsForMonth;
 
 function getFixedTotal(monthKey) {
   const mk = monthKey || toMonthKey(new Date());
@@ -760,10 +816,10 @@ function updateExportPreview() {
     const end = new Date(to.getFullYear(), to.getMonth(), 1);
     while (cur <= end) { monthSet.add(toMonthKey(cur)); cur.setMonth(cur.getMonth() + 1); }
   } else if (exportRangeEl.value === 'all') {
-    const allFixed  = loadFixedCosts();
+    const allFixed  = loadFixedItems();
     const allMonths = [
       ...allEntries.map(e => toMonthKey(parseDay(e.date))),
-      ...allFixed.map(f => f.validFrom || toMonthKey(new Date())),
+      ...allFixed.map(it => (it.versions[0] && it.versions[0].from) || toMonthKey(new Date())),
       toMonthKey(new Date()),
     ].sort();
     if (allMonths.length > 0) {
@@ -864,115 +920,261 @@ budgetClearBtn.addEventListener('click', () => {
 
 // ── Einstellungen: Fixkosten ───────────────────────────────────────────────
 
+const TRASH_SVG =
+  '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" ' +
+  'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/>' +
+  '<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+
+/** '2026-07' → 'Juli 2026', '' → 'Beginn' */
+function fmtMonth(mk) {
+  return mk ? monthLabel(mk) : 'Beginn';
+}
+
+function nextMonthKey(mk) {
+  const [y, m] = mk.split('-').map(Number);
+  return toMonthKey(new Date(y, m, 1));
+}
+
+const isMonthKey = v => /^\d{4}-\d{2}$/.test(v);
+
+function findFixedItem(items, id) {
+  return items.find(it => String(it.id) === String(id));
+}
+
 function renderFixedList() {
   prefillIncomeInput();
   prefillBudgetInput();
+  document.getElementById('fixedValidFrom').placeholder = 'JJJJ-MM';
+  if (!document.getElementById('fixedValidFrom').value) {
+    document.getElementById('fixedValidFrom').value = toMonthKey(new Date());
+  }
 
-  const costs = loadFixedCosts();
+  const items = loadFixedItems();
   const ul    = document.getElementById('fixedList');
   ul.innerHTML = '';
 
-  if (costs.length === 0) {
+  if (items.length === 0) {
     ul.innerHTML = '<li class="hint-text" style="padding:6px 0">Noch keine Fixkosten eingetragen.</li>';
     return;
   }
 
-  // Nach Name gruppieren, innerhalb jeder Gruppe nach validFrom absteigend
-  const groups = {};
-  costs.forEach(f => {
-    if (!groups[f.name]) groups[f.name] = [];
-    groups[f.name].push(f);
-  });
-  Object.values(groups).forEach(g =>
-    g.sort((a, b) => (b.validFrom || '').localeCompare(a.validFrom || ''))
-  );
+  const mk      = toMonthKey(new Date());
+  const isEnded = it => !!(it.endMonth && it.endMonth <= mk);
+  // Laufende zuerst, beendete unten; jeweils alphabetisch
+  const sorted  = items.slice().sort((a, b) =>
+    (isEnded(a) - isEnded(b)) || a.name.localeCompare(b.name, 'de'));
 
-  const currentMonthKey = toMonthKey(new Date());
-  const currentTotal    = getFixedTotal(currentMonthKey);
+  sorted.forEach(it => {
+    const ended    = isEnded(it);
+    const cur      = versionForMonth(it, mk);
+    const latest   = it.versions[it.versions.length - 1];
+    const upcoming = latest && latest.from > mk ? latest : null;   // Preisänderung in der Zukunft
+    const shown    = cur || (ended ? it.versions.filter(v => v.from < it.endMonth).pop() : null) || latest;
+    const cat      = it.category || 'Muss';
 
-  Object.entries(groups).forEach(([name, versions]) => {
-    versions.forEach((f, i) => {
-      const isCancelled = !!(f.endMonth);
-      const isLatest    = i === 0;
-      const li = document.createElement('li');
+    const meta = [];
+    if (ended) {
+      meta.push('beendet, nicht mehr gezählt ab ' + fmtMonth(it.endMonth));
+    } else {
+      if (cur) meta.push('seit ' + fmtMonth(cur.from));
+      else if (it.versions[0]) meta.push('beginnt ' + fmtMonth(it.versions[0].from));
+      if (upcoming && cur) meta.push('ab ' + fmtMonth(upcoming.from) + ': ' + fmtEur(upcoming.amount));
+      if (it.endMonth) meta.push('endet, nicht mehr gezählt ab ' + fmtMonth(it.endMonth));
+    }
 
-      // Visual state
-      if (isCancelled) {
-        li.style.opacity = '0.45';
-      } else if (!isLatest) {
-        li.style.opacity = '0.55';
-      }
+    let history = '';
+    if (it.versions.length > 1) {
+      history =
+        '<details class="fixed-history"><summary>Preisverlauf (' + it.versions.length + ')</summary><ul>' +
+        it.versions.slice().reverse().map(v =>
+          '<li><span>ab ' + escapeHtml(fmtMonth(v.from)) + '</span>' +
+          '<span class="fixed-hist-amt">' + (Number(v.amount) > 0 ? fmtEur(v.amount) : 'pausiert') + '</span>' +
+          '<button type="button" class="fixed-version-del" data-id="' + it.id + '" data-from="' + escapeHtml(v.from) + '"' +
+          ' aria-label="Preis ab ' + escapeHtml(fmtMonth(v.from)) + ' löschen" title="Diesen Preis löschen (Tippfehler)">✕</button></li>'
+        ).join('') +
+        '</ul></details>';
+    }
 
-      // Badge text
-      let badge = '';
-      if (isCancelled) {
-        badge = '<span class="fixed-badge cancelled">gekündigt ab ' + f.endMonth + '</span>';
-      } else if (versions.filter(v => !v.endMonth).length > 1 && isLatest) {
-        badge = '<span class="fixed-badge current">(aktuell)</span>';
-      } else if (!isLatest) {
-        badge = '<span class="fixed-badge old">(alt)</span>';
-      }
-
-      // Buttons: cancelled entries only get hard-delete; active get cancel + hard-delete
-      let buttons;
-      if (isCancelled) {
-        buttons = '<button class="fixed-hardel" data-id="' + f.id + '" title="Eintrag unwiderruflich löschen">🗑</button>';
-      } else {
-        buttons =
-          '<button class="fixed-cancel" data-id="' + f.id + '" title="Kündigen (Verlauf bleibt erhalten)">✕</button>' +
-          '<button class="fixed-hardel" data-id="' + f.id + '" title="Eintrag unwiderruflich löschen">🗑</button>';
-      }
-
-      li.innerHTML =
-        '<span class="fixed-name">' + escapeHtml(f.name) + ' ' + badge + '</span>' +
-        '<span class="fixed-cat cat-badge-' + (f.category || 'Muss').toLowerCase() + '">' + (f.category || 'Muss') + '</span>' +
-        '<span class="fixed-from">ab ' + (f.validFrom || '–') + '</span>' +
-        '<span class="fixed-amt">' + fmtEur(f.amount) + '</span>' +
-        '<span class="fixed-actions">' + buttons + '</span>';
-
-      ul.appendChild(li);
-    });
+    const li = document.createElement('li');
+    li.className = 'fixed-item' + (ended ? ' ended' : '');
+    li.innerHTML =
+      '<div class="fixed-row">' +
+        '<span class="fixed-name">' + escapeHtml(it.name) + '</span>' +
+        '<span class="fixed-cat cat-badge-' + cat.toLowerCase() + '">' + escapeHtml(cat) + '</span>' +
+        '<span class="fixed-amt">' + fmtEur(shown ? shown.amount : 0) + '</span>' +
+      '</div>' +
+      '<div class="fixed-row fixed-row2">' +
+        '<span class="fixed-meta">' + escapeHtml(meta.join(' · ')) + '</span>' +
+        '<span class="fixed-actions">' +
+          (ended ? '' : '<button type="button" class="fixed-change" data-id="' + it.id + '">Ändern ab…</button>') +
+          '<button type="button" class="fixed-end" data-id="' + it.id + '"' +
+          ' aria-label="' + escapeHtml((ended ? 'Beendete Zahlung bearbeiten: ' : 'Zahlung beenden: ') + it.name) + '"' +
+          ' title="' + (ended ? 'Beendete Zahlung bearbeiten' : 'Zahlung beenden (frühere Monate bleiben erhalten)') + '">' +
+          TRASH_SVG + '</button>' +
+        '</span>' +
+      '</div>' +
+      history;
+    ul.appendChild(li);
   });
 
   // Summenzeile
   const sumLi = document.createElement('li');
   sumLi.className = 'fixed-total-row';
   sumLi.innerHTML =
-    '<span class="fixed-name"><strong>Gesamt (aktuell)</strong></span>' +
-    '<span class="fixed-amt"><strong>' + fmtEur(currentTotal) + '</strong></span>';
+    '<span class="fixed-name"><strong>Gesamt (' + escapeHtml(monthLabel(mk)) + ')</strong></span>' +
+    '<span class="fixed-amt"><strong>' + fmtEur(getFixedTotal(mk)) + '</strong></span>';
   ul.appendChild(sumLi);
 
-  // ✕ Kündigen: fragt nach endMonth, setzt es auf dem Eintrag
-  ul.querySelectorAll('.fixed-cancel').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id      = Number(btn.dataset.id);
-      const rawEnd  = prompt('Ab welchem Monat gekündigt? (Format JJJJ-MM, z.B. 2026-07)\nDer Eintrag bleibt für frühere Monate im Verlauf erhalten.');
-      if (!rawEnd) return;
-      if (!/^\d{4}-\d{2}$/.test(rawEnd)) { toast('Ungültiges Format. Bitte JJJJ-MM eingeben.', { error: true }); return; }
-      const snap  = snapshotKeys([KEY_FIXED]);
-      const costs = loadFixedCosts();
-      const idx   = costs.findIndex(f => f.id === id);
-      if (idx !== -1) { costs[idx].endMonth = rawEnd; saveFixedCosts(costs); }
-      renderFixedList();
-      renderMonthSummary();
-      toast('Gekündigt ab ' + rawEnd + '.', { actionLabel: 'Rückgängig', onAction: () => restoreSnapshot(snap) });
-    });
-  });
-
-  // 🗑 Wirklich löschen: entfernt den Eintrag komplett aus dem Speicher
-  ul.querySelectorAll('.fixed-hardel').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id   = Number(btn.dataset.id);
-      const snap = snapshotKeys([KEY_FIXED]);
-      saveFixedCosts(loadFixedCosts().filter(f => f.id !== id));
-      renderFixedList();
-      renderMonthSummary();
-      // Hinweis aus der früheren Rückfrage bleibt erhalten, jetzt mit Rückgängig.
-      toast('Fixkosten gelöscht. Zum Beenden besser „Kündigen“ (✕) nutzen, sonst fehlen sie in alten Exporten.',
-            { actionLabel: 'Rückgängig', onAction: () => restoreSnapshot(snap), duration: 10000 });
-    });
-  });
+  ul.querySelectorAll('.fixed-change').forEach(btn =>
+    btn.addEventListener('click', () => openFixedChangeDialog(btn.dataset.id)));
+  ul.querySelectorAll('.fixed-end').forEach(btn =>
+    btn.addEventListener('click', () => openFixedEndDialog(btn.dataset.id)));
+  ul.querySelectorAll('.fixed-version-del').forEach(btn =>
+    btn.addEventListener('click', () => deleteFixedVersion(btn.dataset.id, btn.dataset.from)));
 }
+
+/** Nach jeder Änderung: speichern, neu zeichnen, Rückgängig anbieten. */
+function commitFixed(items, snap, message, duration) {
+  saveFixedItems(items);
+  renderFixedList();
+  renderMonthSummary();
+  updateExportPreview();
+  toast(message, { actionLabel: 'Rückgängig', onAction: () => restoreSnapshot(snap), duration });
+}
+
+function deleteFixedVersion(id, from) {
+  const snap  = snapshotKeys([KEY_FIXED_V2]);
+  const items = loadFixedItems();
+  const it    = findFixedItem(items, id);
+  if (!it || it.versions.length < 2) return;
+  it.versions = it.versions.filter(v => v.from !== from);
+  commitFixed(items, snap, 'Preis ab ' + fmtMonth(from) + ' gelöscht.');
+}
+
+// ── Dialog „Ändern ab…“ ────────────────────────────────────────────────────
+
+const fixedChangeDialog = document.getElementById('fixedChangeDialog');
+const fcCatBtns         = document.querySelectorAll('#fcCategoryButtons .cat-btn');
+let fcId = null;
+
+function setFcCategory(cat) {
+  fcCatBtns.forEach(b => b.classList.toggle('active', b.dataset.value === cat));
+}
+fcCatBtns.forEach(btn => btn.addEventListener('click', () => setFcCategory(btn.dataset.value)));
+
+function openFixedChangeDialog(id, preset = {}) {
+  const it = findFixedItem(loadFixedItems(), id);
+  if (!it) return;
+  fcId = it.id;
+  const mk  = preset.from || toMonthKey(new Date());
+  const cur = versionForMonth(it, mk) || it.versions[it.versions.length - 1];
+  document.getElementById('fcTitle').textContent = it.name + ' ändern';
+  document.getElementById('fcAmount').value = preset.amount != null ? Number(preset.amount).toFixed(2)
+                                              : (cur ? Number(cur.amount).toFixed(2) : '');
+  document.getElementById('fcFrom').value   = mk;
+  document.getElementById('fcName').value   = it.name;
+  setFcCategory(it.category || 'Muss');
+  fixedChangeDialog.showModal();
+}
+
+document.getElementById('fcCancelBtn').addEventListener('click', () => fixedChangeDialog.close());
+
+document.getElementById('fcForm').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const amount = parseFloat(document.getElementById('fcAmount').value);
+  const from   = document.getElementById('fcFrom').value.trim();
+  const name   = document.getElementById('fcName').value.trim();
+  const catBtn = document.querySelector('#fcCategoryButtons .cat-btn.active');
+
+  if (!Number.isFinite(amount) || amount <= 0) { toast('Bitte einen gültigen Betrag eingeben.', { error: true }); return; }
+  if (!isMonthKey(from)) { toast('„Gültig ab“ bitte als Monat wählen (JJJJ-MM).', { error: true }); return; }
+  if (!name) { toast('Bitte eine Bezeichnung eingeben.', { error: true }); return; }
+
+  const snap  = snapshotKeys([KEY_FIXED_V2]);
+  const items = loadFixedItems();
+  const it    = findFixedItem(items, fcId);
+  if (!it) { fixedChangeDialog.close(); return; }
+  if (items.some(o => o !== it && o.name.toLowerCase() === name.toLowerCase())) {
+    toast('Es gibt schon eine Zahlung „' + name + '“.', { error: true });
+    return;
+  }
+
+  const changes = [];
+  if (name !== it.name) { changes.push('umbenannt'); it.name = name; }
+  if (catBtn && catBtn.dataset.value !== (it.category || 'Muss')) { changes.push('Kategorie ' + catBtn.dataset.value); it.category = catBtn.dataset.value; }
+
+  const curThen = versionForMonth({ ...it, endMonth: null }, from);
+  if (!curThen || Number(curThen.amount) !== amount) {
+    const same = it.versions.find(v => v.from === from);
+    if (same) same.amount = amount; else it.versions.push({ from, amount });
+    sortVersions(it);
+    changes.unshift(fmtEur(amount) + ' ab ' + fmtMonth(from));
+  }
+
+  fixedChangeDialog.close();
+  if (changes.length === 0) { toast('Keine Änderung.'); return; }
+  commitFixed(items, snap, it.name + ': ' + changes.join(', ') + '. Frühere Monate unverändert.');
+});
+
+// ── Dialog „Zahlung beenden“ (Mülleimer) ───────────────────────────────────
+// Setzt nur endMonth: frühere Monate behalten die Zahlung in Übersicht und Export.
+
+const fixedEndDialog = document.getElementById('fixedEndDialog');
+let feId = null;
+
+function openFixedEndDialog(id) {
+  const it = findFixedItem(loadFixedItems(), id);
+  if (!it) return;
+  feId = it.id;
+  document.getElementById('feName').textContent = it.name;
+  document.getElementById('feMonth').value = it.endMonth || nextMonthKey(toMonthKey(new Date()));
+  document.getElementById('feResumeBtn').hidden = !it.endMonth;
+  fixedEndDialog.showModal();
+}
+
+document.getElementById('feCancelBtn').addEventListener('click', () => fixedEndDialog.close());
+
+document.getElementById('feForm').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const end = document.getElementById('feMonth').value.trim();
+  if (!isMonthKey(end)) { toast('Bitte einen Monat wählen (JJJJ-MM).', { error: true }); return; }
+
+  const snap  = snapshotKeys([KEY_FIXED_V2]);
+  const items = loadFixedItems();
+  const it    = findFixedItem(items, feId);
+  if (!it) { fixedEndDialog.close(); return; }
+  const first = it.versions[0] ? it.versions[0].from : '';
+  if (first && end <= first) {
+    toast('Das Ende liegt nicht nach dem Beginn (' + fmtMonth(first) + '). Für Tippfehler „Komplett löschen“ nutzen.', { error: true, duration: 6000 });
+    return;
+  }
+  it.endMonth = end;
+  fixedEndDialog.close();
+  commitFixed(items, snap, it.name + ' wird ab ' + fmtMonth(end) + ' nicht mehr gezählt. Frühere Monate bleiben.', 10000);
+});
+
+document.getElementById('feResumeBtn').addEventListener('click', () => {
+  const snap  = snapshotKeys([KEY_FIXED_V2]);
+  const items = loadFixedItems();
+  const it    = findFixedItem(items, feId);
+  fixedEndDialog.close();
+  if (!it) return;
+  it.endMonth = null;
+  commitFixed(items, snap, it.name + ' läuft weiter.');
+});
+
+document.getElementById('feDeleteBtn').addEventListener('click', () => {
+  const snap  = snapshotKeys([KEY_FIXED_V2]);
+  const items = loadFixedItems();
+  const it    = findFixedItem(items, feId);
+  fixedEndDialog.close();
+  if (!it) return;
+  commitFixed(items.filter(o => o !== it), snap,
+    it.name + ' komplett gelöscht, auch aus früheren Monaten.', 15000);
+});
+
+// ── Neue Fixkosten ─────────────────────────────────────────────────────────
 
 document.getElementById('fixedAddBtn').addEventListener('click', () => {
   const name      = document.getElementById('fixedName').value.trim();
@@ -983,29 +1185,33 @@ document.getElementById('fixedAddBtn').addEventListener('click', () => {
   if (!name) { toast('Bitte eine Bezeichnung eingeben.', { error: true }); return; }
   if (!Number.isFinite(amount) || amount <= 0) { toast('Bitte einen gültigen Betrag eingeben.', { error: true }); return; }
 
-  let validFrom;
-  if (!rawFrom) {
-    validFrom = toMonthKey(new Date());
-  } else if (/^\d{4}-\d{2}$/.test(rawFrom)) {
-    validFrom = rawFrom;
-  } else {
-    toast('„Gültig ab" bitte im Format JJJJ-MM eingeben, z.B. 2026-05.', { error: true });
+  const validFrom = rawFrom || toMonthKey(new Date());
+  if (!isMonthKey(validFrom)) {
+    toast('„Gültig ab“ bitte als Monat wählen (JJJJ-MM).', { error: true });
     return;
   }
 
-  const costs = loadFixedCosts();
-  costs.push({ id: Date.now(), name, amount, validFrom, category });
-  saveFixedCosts(costs);
+  const items    = loadFixedItems();
+  const existing = items.find(it => it.name.toLowerCase() === name.toLowerCase());
+  if (existing) {
+    // Gleicher Name = Preisänderung, nicht zweite Zahlung (sonst doppelt gezählt)
+    toast('„' + existing.name + '“ gibt es schon. Neuer Betrag?', {
+      error: true, actionLabel: 'Ändern ab…', duration: 8000,
+      onAction: () => openFixedChangeDialog(existing.id, { amount, from: validFrom }),
+    });
+    return;
+  }
+
+  const snap = snapshotKeys([KEY_FIXED_V2]);
+  items.push({ id: Date.now(), name, category, interval: 'monthly', endMonth: null,
+               versions: [{ from: validFrom, amount }] });
 
   document.getElementById('fixedName').value      = '';
   document.getElementById('fixedAmount').value    = '';
-  document.getElementById('fixedValidFrom').value = '';
-  // Reset category buttons to Muss
+  document.getElementById('fixedValidFrom').value = toMonthKey(new Date());
   document.querySelectorAll('.fixed-cat-btn').forEach((b, i) => b.classList.toggle('active', i === 0));
   document.getElementById('fixedCategory').value = 'Muss';
-  renderFixedList();
-  renderMonthSummary();
-  toast('Fixkosten hinzugefügt: ' + name + ', ' + fmtEur(amount) + '.');
+  commitFixed(items, snap, 'Fixkosten hinzugefügt: ' + name + ', ' + fmtEur(amount) + ' ab ' + fmtMonth(validFrom) + '.');
 });
 
 // ── Kategorie-Buttons (Ausgaben) ───────────────────────────────────────────
