@@ -1,15 +1,19 @@
-// Built: 2026-05-10T08:58:00Z
+// Built: 2026-12-15T20:10:00Z
 // App-spezifisches Präfix: alle Apps unter deegeebee.github.io teilen sich
 // denselben Cache Storage. Beim Aufräumen nur eigene Caches löschen.
 const CACHE_PREFIX = 'finapp-';
-const CACHE = CACHE_PREFIX + '2026-05-10T08:58:00Z';
+const CACHE = CACHE_PREFIX + '2026-12-15T20:10:00Z';
 const ASSETS = [
   '.', 'index.html', 'styles.css', 'app.js',
   'manifest.json', 'icon-192.png', 'icon-512.png', 'chart.umd.js'
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
+  // cache: 'reload' umgeht den HTTP-Cache des Browsers (GitHub Pages: max-age=600),
+  // damit ein neuer Service Worker nicht die alten Dateien erneut einlagert.
+  e.waitUntil(caches.open(CACHE).then(c =>
+    c.addAll(ASSETS.map(url => new Request(url, { cache: 'reload' })))
+  ));
   self.skipWaiting();
 });
 
