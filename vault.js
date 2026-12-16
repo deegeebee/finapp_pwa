@@ -206,14 +206,18 @@ const Vault = (() => {
       // (NotAllowedError) wird nicht wiederholt.
       // PRF wird beim Anlegen nur angefragt, nicht ausgewertet – das Ergebnis
       // holt die anschließende Anmeldung (prfAssert); das vertragen mehr Anbieter.
+      // Manche Anbieter lehnen schon die bloße PRF-Anfrage ab; deshalb auch ohne
+      // Erweiterung versuchen – ob PRF geht, zeigt dann die Anmeldung danach.
       const attempts = [
-        { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'required' },
-        { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
-        { userVerification: 'required', residentKey: 'discouraged' },
+        { sel: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'required' }, ext: { prf: {} } },
+        { sel: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'required' }, ext: {} },
+        { sel: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' }, ext: {} },
+        { sel: { userVerification: 'required', residentKey: 'discouraged' }, ext: {} },
       ];
       const RETRY = new Set(['NotReadableError', 'UnknownError', 'NotSupportedError', 'ConstraintError']);
+      const tried = [];   // Diagnose: welcher Versuch woran scheiterte
       let cred = null, lastErr = null;
-      for (const authenticatorSelection of attempts) {
+      for (const { sel: authenticatorSelection, ext: extensions } of attempts) {
         try {
           cred = await navigator.credentials.create({
             publicKey: {
@@ -223,17 +227,20 @@ const Vault = (() => {
               pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
               authenticatorSelection,
               timeout: 60000,
-              extensions: { prf: {} },
+              extensions,
             },
           });
           break;
         } catch (err) {
           lastErr = err;
-          console.warn('[finapp] Passkey anlegen fehlgeschlagen mit', authenticatorSelection, err);
-          if (!RETRY.has(err.name)) throw err;
+          tried.push((tried.length + 1) + ': ' + err.name);
+          console.warn('[finapp] Passkey anlegen fehlgeschlagen mit', authenticatorSelection, extensions, err);
+          if (!RETRY.has(err.name)) { err.attempts = tried; throw err; }
         }
       }
-      if (!cred) throw lastErr;
+      if (!cred) { lastErr.attempts = tried; throw lastErr; }
+      tried.push((tried.length + 1) + ': angelegt' + (cred.authenticatorAttachment ? ' (' + cred.authenticatorAttachment + ')' : ''));
+      const withTried = err => { err.attempts = tried; return err; };
       const credId = b64(cred.rawId);
       const ext = cred.getClientExtensionResults();
       // Passkey wurde angelegt, taugt aber nicht: beim Passwort-Manager wieder abmelden.
@@ -246,13 +253,13 @@ const Vault = (() => {
       };
       if (ext.prf && ext.prf.enabled === false) {
         discard();
-        throw Object.assign(new Error('NO_PRF'), { code: 'NO_PRF' });
+        throw withTried(Object.assign(new Error('NO_PRF'), { code: 'NO_PRF' }));
       }
       // Manche Geräte (u. a. Android) liefern das PRF-Ergebnis erst beim Anmelden.
       let prf = ext.prf && ext.prf.results && ext.prf.results.first ? new Uint8Array(ext.prf.results.first) : null;
       if (!prf) {
         try { prf = await prfAssert(credId, b64(prfSalt)); }
-        catch (err) { if (err.code === 'NO_PRF') discard(); throw err; }
+        catch (err) { if (err.code === 'NO_PRF') discard(); throw withTried(err); }
       }
       const box = await wrapDek(await prfKek(prf), dek);
       const v = readVault();
