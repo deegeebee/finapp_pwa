@@ -728,6 +728,49 @@ body.dark .fixed-end { border-color: #e05444; color: #e05444; }
 body.dark .fixed-history { color: #999; }
 body.dark .link-danger { color: #e05444; }
 
+/* ── Sperrbildschirm ─────────────────────────────────────────────────────── */
+/* Solange gesperrt, ist nur der Sperrbildschirm sichtbar. */
+body.locked > :not(.lock-screen):not(.toast):not(dialog) { display: none !important; }
+body.locked { padding-bottom: 0; }
+.lock-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.lock-screen[hidden] { display: none; }
+.lock-box { width: min(100%, 380px); text-align: center; }
+.lock-icon { font-size: 2.6rem; line-height: 1; }
+.lock-title { font-size: 1.2rem; margin: 8px 0 18px; }
+.lock-view { text-align: left; }
+.lock-view[hidden] { display: none; }
+#pwUnlockForm { margin-top: 18px; }
+.lock-text { margin: 0 0 12px; font-size: 0.95rem; }
+.lock-warn {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff7e6;
+  border: 1px solid #f0c36d;
+  font-size: 0.85rem;
+}
+.lock-check { display: flex; gap: 8px; align-items: flex-start; font-size: 0.9rem; }
+.lock-check input { width: auto; margin: 2px 0 0; flex-shrink: 0; }
+.lock-msg { min-height: 1.4em; margin: 14px 0 0; font-size: 0.9rem; color: #555; }
+.lock-msg.error { color: #c0392b; }
+.btn-big { padding: 14px; font-size: 1rem; }
+.topbar-actions { display: flex; gap: 8px; }
+
+body.dark .lock-warn { background: #2a2400; border-color: #92620a; }
+body.dark .lock-msg { color: #aaa; }
+body.dark .lock-msg.error { color: #f08070; }
+@media (prefers-color-scheme: dark) {
+  body:not(.light) .lock-warn { background: #2a2400; border-color: #92620a; }
+}
+button:disabled { opacity: 0.6; }
+
 /* ── Verschlüsselte ZIP ──────────────────────────────────────────────────── */
 .zip-toggle { display: flex; gap: 8px; align-items: center; }
 .zip-toggle input { width: auto; margin: 0; flex-shrink: 0; }
