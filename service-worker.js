@@ -1,8 +1,8 @@
-// Built: 2026-12-16T18:00:00Z
+// Built: 2026-12-16T18:30:00Z
 // App-spezifisches Präfix: alle Apps unter deegeebee.github.io teilen sich
 // denselben Cache Storage. Beim Aufräumen nur eigene Caches löschen.
 const CACHE_PREFIX = 'finapp-';
-const CACHE = CACHE_PREFIX + '2026-12-16T18:00:00Z';
+const CACHE = CACHE_PREFIX + '2026-12-16T18:30:00Z';
 const ASSETS = [
   '.', 'index.html', 'styles.css', 'app.js', 'vault.js', 'lock.js',
   'manifest.json', 'icon-192.png', 'icon-512.png', 'chart.umd.js',

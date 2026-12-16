@@ -151,6 +151,11 @@ function bioSetupErrorText(err) {
     return 'Abgebrochen oder vom Gerät abgelehnt (NotAllowedError). Ist eine Displaysperre mit Fingerabdruck eingerichtet? ' +
       'Falls ein anderer Passwort-Manager angeboten wurde: „Google Passwortmanager“ wählen.';
   }
+  if (err.name === 'NotReadableError') {
+    return 'Android konnte den Passkey nicht speichern (NotReadableError, Fehler im Credential Manager). ' +
+      'Bitte in den Android-Einstellungen unter „Passwörter, Passkeys & Konten“ (bzw. „Passwort-Manager/Autofill-Dienste“) ' +
+      'Google als Anbieter aktivieren und erneut versuchen.';
+  }
   if (err.name === 'InvalidStateError') return 'Für diese App gibt es auf dem Gerät schon einen Passkey (InvalidStateError).';
   if (err.name === 'NotSupportedError') return 'Dieses Gerät unterstützt solche Passkeys nicht (NotSupportedError).';
   if (err.name === 'SecurityError') return 'Sicherheitsfehler: Die App muss über https geöffnet sein (SecurityError).';

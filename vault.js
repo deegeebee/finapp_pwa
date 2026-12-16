@@ -200,18 +200,40 @@ const Vault = (() => {
       if (!dek) throw new Error('Gesperrt.');
       if (!bioAvailable()) throw new Error('Dieser Browser unterstützt keine Passkeys.');
       const prfSalt = rand(32);
-      const cred = await navigator.credentials.create({
-        publicKey: {
-          rp: { name: 'Ausgaben-Tracker', id: location.hostname },
-          user: { id: rand(16), name: 'Ausgaben-Tracker (Entsperren)', displayName: 'Ausgaben-Tracker' },
-          challenge: rand(32),
-          pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-          authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'required' },
-          hints: ['client-device'],
-          timeout: 60000,
-          extensions: { prf: { eval: { first: prfSalt } } },
-        },
-      });
+      // Android-Passkey-Anbieter reagieren unterschiedlich auf die Optionen; bei
+      // einem Fehler im Credential Manager (NotReadableError u. ä.) mit
+      // einfacheren Optionen erneut versuchen. Abbruch durch den Nutzer
+      // (NotAllowedError) wird nicht wiederholt.
+      // PRF wird beim Anlegen nur angefragt, nicht ausgewertet – das Ergebnis
+      // holt die anschließende Anmeldung (prfAssert); das vertragen mehr Anbieter.
+      const attempts = [
+        { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'required' },
+        { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+        { userVerification: 'required', residentKey: 'discouraged' },
+      ];
+      const RETRY = new Set(['NotReadableError', 'UnknownError', 'NotSupportedError', 'ConstraintError']);
+      let cred = null, lastErr = null;
+      for (const authenticatorSelection of attempts) {
+        try {
+          cred = await navigator.credentials.create({
+            publicKey: {
+              rp: { name: 'Ausgaben-Tracker', id: location.hostname },
+              user: { id: rand(16), name: 'Ausgaben-Tracker (Entsperren)', displayName: 'Ausgaben-Tracker' },
+              challenge: rand(32),
+              pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+              authenticatorSelection,
+              timeout: 60000,
+              extensions: { prf: {} },
+            },
+          });
+          break;
+        } catch (err) {
+          lastErr = err;
+          console.warn('[finapp] Passkey anlegen fehlgeschlagen mit', authenticatorSelection, err);
+          if (!RETRY.has(err.name)) throw err;
+        }
+      }
+      if (!cred) throw lastErr;
       const credId = b64(cred.rawId);
       const ext = cred.getClientExtensionResults();
       // Passkey wurde angelegt, taugt aber nicht: beim Passwort-Manager wieder abmelden.
