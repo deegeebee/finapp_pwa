@@ -170,7 +170,8 @@ async function setupBio() {
     return { ok: true };
   } catch (err) {
     console.warn('[finapp] Fingerabdruck einrichten fehlgeschlagen:', err);
-    lastBioError = 'Fingerabdruck nicht eingerichtet: ' + bioSetupErrorText(err);
+    lastBioError = 'Fingerabdruck nicht eingerichtet: ' + bioSetupErrorText(err) +
+      (err.attempts && err.attempts.length ? ' [Details: ' + err.attempts.join(', ') + ']' : '');
     return { ok: false, msg: bioSetupErrorText(err) };
   }
 }
@@ -181,7 +182,7 @@ document.getElementById('bioOfferYes').addEventListener('click', async ev => {
   const res = await setupBio();
   btn.disabled = false;
   if (res.ok) { enterApp(); toast('Fingerabdruck eingerichtet.'); }
-  else setLockMsg('Fingerabdruck nicht eingerichtet: ' + res.msg + ' Du kannst es später in den Einstellungen erneut versuchen.', true);
+  else setLockMsg(lastBioError + ' Du kannst es später in den Einstellungen erneut versuchen.', true);
 });
 document.getElementById('bioOfferNo').addEventListener('click', enterApp);
 
