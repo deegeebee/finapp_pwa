@@ -7,12 +7,58 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="manifest" href="manifest.json" />
 </head>
-<body>
+<body class="locked">
+
+  <!-- ── Sperrbildschirm / Einrichtung (siehe lock.js) ── -->
+  <div id="lockScreen" class="lock-screen">
+    <div class="lock-box">
+      <div class="lock-icon" aria-hidden="true">🔒</div>
+      <h2 class="lock-title">Ausgaben-Tracker</h2>
+
+      <!-- Entsperren -->
+      <div id="lockUnlock" class="lock-view" hidden>
+        <button type="button" id="bioUnlockBtn" class="btn-primary btn-full btn-big">👆 Mit Fingerabdruck entsperren</button>
+        <form method="post" action="#" id="pwUnlockForm" class="form">
+          <input type="text" class="pm-username" name="username" autocomplete="username" value="Ausgaben-Tracker" tabindex="-1" readonly />
+          <label id="unlockPwLabel">Passwort <input type="password" id="unlockPw" name="password" autocomplete="current-password" /></label>
+          <button type="submit" class="btn-secondary btn-full">Mit Passwort entsperren</button>
+        </form>
+      </div>
+
+      <!-- Erstes Einrichten -->
+      <form method="post" action="#" id="lockSetup" class="lock-view form" hidden>
+        <p id="setupIntro" class="lock-text"></p>
+        <input type="text" class="pm-username" name="username" autocomplete="username" value="Ausgaben-Tracker" tabindex="-1" readonly />
+        <label>Passwort (mindestens 8 Zeichen)
+          <input type="password" id="setupPw" name="new-password" autocomplete="new-password" />
+        </label>
+        <label>Passwort wiederholen
+          <input type="password" id="setupPw2" name="confirm-password" autocomplete="new-password" />
+        </label>
+        <p class="lock-warn">⚠️ <strong>Passwort vergessen = Daten weg.</strong> Es gibt keine Wiederherstellung, auch nicht durch den Entwickler. Der Fingerabdruck ist nur eine Abkürzung: Geht der Passkey verloren (neues Handy, Passkey gelöscht), brauchst du das Passwort.</p>
+        <label class="lock-check"><input type="checkbox" id="setupAck" /> Verstanden, ich bewahre das Passwort sicher auf.</label>
+        <button type="submit" class="btn-primary btn-full">Verschlüsseln</button>
+        <button type="button" id="setupPlainBackupBtn" class="btn-secondary btn-full" hidden>Vorher unverschlüsselte Sicherung speichern</button>
+      </form>
+
+      <!-- Fingerabdruck anbieten -->
+      <div id="lockBioOffer" class="lock-view" hidden>
+        <p class="lock-text">Möchtest du die App künftig mit dem Fingerabdruck entsperren, so wie dein Handy?</p>
+        <button type="button" id="bioOfferYes" class="btn-primary btn-full btn-big">👆 Fingerabdruck einrichten</button>
+        <button type="button" id="bioOfferNo" class="btn-secondary btn-full" style="margin-top:8px">Später</button>
+      </div>
+
+      <p id="lockMsg" class="lock-msg" role="status" aria-live="polite"></p>
+    </div>
+  </div>
 
   <!-- ── Top bar ── -->
   <header class="topbar">
     <span id="topbarTitle" class="topbar-title">Erfassen</span>
-    <button id="themeBtn" class="icon-btn" title="Theme umschalten">☀️</button>
+    <span class="topbar-actions">
+      <button id="lockBtn" class="icon-btn" title="Jetzt sperren">🔒</button>
+      <button id="themeBtn" class="icon-btn" title="Theme umschalten">☀️</button>
+    </span>
   </header>
 
   <!-- ── Tab-Inhalte ── -->
@@ -67,6 +113,10 @@
       <div class="form card">
         <label>Preis (€)
           <input id="price" type="number" step="0.01" inputmode="decimal" placeholder="0.00" />
+        </label>
+
+        <label>Datum
+          <input id="entryDate" type="date" />
         </label>
 
         <div class="cat-label">Kategorie</div>
@@ -159,6 +209,11 @@
         <label class="dialog-label" style="margin-top:8px">Dateiname
           <input type="text" id="exportFilename" />
         </label>
+        <label class="zip-toggle" style="margin-top:10px">
+          <input type="checkbox" id="exportZip" checked />
+          Als verschlüsselte ZIP (AES-256, mit Passwort)
+        </label>
+        <p id="exportZipHint" class="small hint-text" style="margin:4px 0 0">Öffnen mit 7-Zip (Windows) oder „7z x“ bzw. Archivmanager (Linux). Das Passwort wird nirgends gespeichert.</p>
         <p id="exportCount" class="small" style="margin:6px 0 0"></p>
         <button id="exportConfirmBtn" class="btn-primary btn-full" style="margin-top:10px">Exportieren</button>
       </div>
@@ -195,12 +250,14 @@
       <!-- Fixkosten -->
       <div class="card" style="margin-top:12px">
         <h3 class="card-title">Fixkosten</h3>
-        <p class="small hint-text">Einmalig pflegen – werden automatisch jeden Monat gezählt.</p>
+        <p class="small hint-text">Einmal anlegen – wird jeden Monat gezählt. Preisänderung mit „Ändern ab…“, Ende mit dem Mülleimer. Frühere Monate bleiben dabei unverändert.</p>
         <ul id="fixedList" class="fixed-list"></ul>
         <div class="fixed-add-row">
           <input type="text" id="fixedName" placeholder="Bezeichnung (z.B. Miete)" />
           <input type="number" id="fixedAmount" step="0.01" inputmode="decimal" placeholder="Betrag (€)" />
-          <input type="text" id="fixedValidFrom" placeholder="Gültig ab (JJJJ-MM)" maxlength="7" />
+          <label class="fixed-from-label">Gültig ab
+            <input type="month" id="fixedValidFrom" placeholder="JJJJ-MM" />
+          </label>
           <div class="cat-label" style="margin-top:6px">Kategorie</div>
           <div class="cat-buttons" style="gap:6px">
             <button type="button" class="cat-btn fixed-cat-btn cat-rot active" data-value="Muss">Muss</button>
@@ -210,13 +267,34 @@
           <input type="hidden" id="fixedCategory" value="Muss" />
           <button id="fixedAddBtn" class="btn-primary">Fixkosten hinzufügen</button>
         </div>
-        <p class="hint-text" style="margin-top:4px">„Gültig ab" im Format JJJJ-MM, z.B. 2026-05. Leer lassen = ab sofort.</p>
+      </div>
+
+      <!-- Sicherheit -->
+      <div class="card" style="margin-top:12px">
+        <h3 class="card-title">Sicherheit</h3>
+        <p class="small hint-text">Alle Daten sind verschlüsselt. Nach 2 Minuten ohne Benutzung sperrt die App automatisch.</p>
+        <p id="bioStatus" class="small" style="margin:8px 0 0"></p>
+        <p id="bioError" class="small lock-msg error" style="margin:4px 0 0" hidden></p>
+        <div class="buttons" style="margin-top:8px">
+          <button id="bioEnableBtn" class="btn-primary" hidden>👆 Fingerabdruck einrichten</button>
+          <button id="bioDisableBtn" class="btn-secondary" hidden>Fingerabdruck entfernen</button>
+          <button id="changePwBtn" class="btn-secondary">Passwort ändern</button>
+          <button id="lockNowBtn" class="btn-secondary">🔒 Jetzt sperren</button>
+        </div>
+        <p class="small hint-text" style="margin-top:6px">Passwort vergessen = Daten weg. Der Fingerabdruck ersetzt das Passwort nicht.</p>
       </div>
 
       <!-- Daten -->
       <div class="card" style="margin-top:12px">
         <h3 class="card-title">Daten</h3>
-        <button id="clearBtn" class="btn-danger btn-full">Alle Ausgaben löschen</button>
+        <p class="small hint-text">Die Daten liegen nur auf diesem Gerät. Eine Sicherung enthält Ausgaben, Fixkosten, Einnahmen und Einstellungen. Sie ist verschlüsselt und lässt sich mit dem Passwort öffnen, das beim Erstellen galt.</p>
+        <div class="buttons" style="margin-top:8px">
+          <button id="backupBtn" class="btn-primary">💾 Sicherung erstellen</button>
+          <button id="restoreBtn" class="btn-secondary">Sicherung laden</button>
+        </div>
+        <input type="file" id="restoreFile" accept=".json,application/json" hidden />
+        <p id="lastBackupLabel" class="small hint-text" style="margin-top:6px"></p>
+        <button id="clearBtn" class="btn-danger btn-full" style="margin-top:12px">Alle Ausgaben löschen</button>
       </div>
 
       <footer class="version-footer">
@@ -225,6 +303,125 @@
     </section>
 
   </main>
+
+  <!-- ── Eintrag bearbeiten ── -->
+  <dialog id="editDialog" class="edit-dialog">
+    <form id="editForm" method="dialog" class="form">
+      <h3 class="card-title">Eintrag bearbeiten</h3>
+      <label>Preis (€)
+        <input id="editPrice" type="number" step="0.01" inputmode="decimal" />
+      </label>
+      <label>Datum
+        <input id="editDate" type="date" />
+      </label>
+      <div class="cat-label">Kategorie</div>
+      <div class="cat-buttons" id="editCategoryButtons">
+        <button type="button" class="cat-btn cat-rot" data-value="Muss">Muss</button>
+        <button type="button" class="cat-btn cat-gelb" data-value="Soll">Soll</button>
+        <button type="button" class="cat-btn cat-gruen" data-value="Kann">Kann</button>
+      </div>
+      <div class="cat-label">Anmerkung <span class="optional">(optional)</span></div>
+      <textarea id="editRemarks" rows="2"></textarea>
+      <div class="buttons edit-buttons">
+        <button type="button" id="editDeleteBtn" class="btn-danger">Löschen</button>
+        <span style="flex:1"></span>
+        <button type="button" id="editCancelBtn" class="btn-secondary">Abbrechen</button>
+        <button type="submit" id="editSaveBtn" class="btn-primary">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ── Fixkosten: Ändern ab… ── -->
+  <dialog id="fixedChangeDialog" class="edit-dialog">
+    <form id="fcForm" method="dialog" class="form">
+      <h3 class="card-title" id="fcTitle">Fixkosten ändern</h3>
+      <p class="small hint-text">Der neue Betrag gilt ab dem gewählten Monat. Frühere Monate behalten ihren Betrag.</p>
+      <label>Neuer Betrag (€)
+        <input id="fcAmount" type="number" step="0.01" inputmode="decimal" />
+      </label>
+      <label>Gültig ab
+        <input id="fcFrom" type="month" placeholder="JJJJ-MM" />
+      </label>
+      <label>Bezeichnung
+        <input id="fcName" type="text" />
+      </label>
+      <div class="cat-label">Kategorie</div>
+      <div class="cat-buttons" id="fcCategoryButtons">
+        <button type="button" class="cat-btn cat-rot" data-value="Muss">Muss</button>
+        <button type="button" class="cat-btn cat-gelb" data-value="Soll">Soll</button>
+        <button type="button" class="cat-btn cat-gruen" data-value="Kann">Kann</button>
+      </div>
+      <p class="hint-text">Bezeichnung und Kategorie gelten für alle Monate.</p>
+      <div class="buttons edit-buttons">
+        <span style="flex:1"></span>
+        <button type="button" id="fcCancelBtn" class="btn-secondary">Abbrechen</button>
+        <button type="submit" class="btn-primary">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ── Fixkosten: Zahlung beenden (Mülleimer) ── -->
+  <dialog id="fixedEndDialog" class="edit-dialog">
+    <form id="feForm" method="dialog" class="form">
+      <h3 class="card-title">Zahlung beenden</h3>
+      <p class="small">„<span id="feName"></span>“ wird ab dem gewählten Monat nicht mehr gezählt.
+        Alle Monate davor bleiben unverändert in Übersicht, Analyse und Export.</p>
+      <label>Nicht mehr zählen ab
+        <input id="feMonth" type="month" placeholder="JJJJ-MM" />
+      </label>
+      <div class="buttons edit-buttons">
+        <button type="button" id="feResumeBtn" class="btn-secondary" hidden>Weiterlaufen lassen</button>
+        <span style="flex:1"></span>
+        <button type="button" id="feCancelBtn" class="btn-secondary">Abbrechen</button>
+        <button type="submit" class="btn-danger">Beenden</button>
+      </div>
+      <hr class="sum-divider" />
+      <button type="button" id="feDeleteBtn" class="link-danger">Komplett löschen – nur bei Tippfehlern, entfernt die Zahlung auch aus allen früheren Monaten</button>
+    </form>
+  </dialog>
+
+  <!-- ── Passwort-Abfrage ── -->
+  <dialog id="pwDialog" class="edit-dialog">
+    <form method="post" action="#" id="pwDialogForm" class="form">
+      <h3 id="pwDialogTitle" class="card-title"></h3>
+      <input type="text" class="pm-username" name="username" autocomplete="username" value="Ausgaben-Tracker" tabindex="-1" readonly />
+      <label><span id="pwDialogText"></span>
+        <input type="password" id="pwDialogInput" name="password" autocomplete="current-password" />
+      </label>
+      <div class="buttons edit-buttons">
+        <span style="flex:1"></span>
+        <button type="button" id="pwDialogCancel" class="btn-secondary">Abbrechen</button>
+        <button type="submit" class="btn-primary">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ── Passwort für verschlüsselte ZIP ── -->
+  <dialog id="zipPwDialog" class="edit-dialog">
+    <form method="post" action="#" id="zipPwForm" class="form">
+      <h3 class="card-title">Passwort für die ZIP-Datei</h3>
+      <input type="text" class="pm-username" name="username" autocomplete="username" value="Ausgaben-Export" tabindex="-1" readonly />
+      <label>Passwort (mindestens 8 Zeichen)
+        <input type="password" id="zipPw1" name="new-password" autocomplete="new-password" />
+      </label>
+      <label>Passwort wiederholen
+        <input type="password" id="zipPw2" name="confirm-password" autocomplete="new-password" />
+      </label>
+      <p class="small hint-text" style="margin:0">Ohne dieses Passwort lässt sich die Datei nicht öffnen.</p>
+      <p id="zipPwMsg" class="small" style="margin:0;color:#c0392b"></p>
+      <div class="buttons edit-buttons">
+        <span style="flex:1"></span>
+        <button type="button" id="zipPwCancel" class="btn-secondary">Abbrechen</button>
+        <button type="submit" class="btn-primary">Exportieren</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ── Hinweis-Leiste (ersetzt blockierende Popups) ── -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toastMsg"></span>
+    <button type="button" id="toastAction" class="toast-action" hidden></button>
+  </div>
 
   <!-- ── Bottom Tab Bar ── -->
   <nav class="tab-bar">
@@ -247,6 +444,10 @@
   </nav>
 
   <script src="chart.umd.js"></script>
+  <script src="zip.min.js"></script>
+  <script src="vault.js"></script>
   <script src="app.js"></script>
+  <script src="lock.js"></script>
+  <script src="csvzip.js"></script>
 </body>
 </html>

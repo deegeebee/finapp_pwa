@@ -488,7 +488,8 @@ body:not(.light) .fixed-total-row       { border-color: #444; }
   margin-top: 8px;
 }
 .fixed-add-row input { margin: 0; }
-.fixed-add-row button {
+/* nur der Hinzufügen-Button, nicht die Kategorie-Buttons */
+.fixed-add-row > button {
   grid-column: 1 / -1;
   padding: 9px;
   background: #2563eb;
@@ -611,4 +612,174 @@ body.dark .cat-gruen.active { background: rgba(216,90,48,0.28); }
   body:not(.light) .cat-rot.active   { background: rgba(99,153,34,0.28); }
   body:not(.light) .cat-gelb.active  { background: rgba(239,159,39,0.25); }
   body:not(.light) .cat-gruen.active { background: rgba(216,90,48,0.28); }
+}
+
+/* ── Eintrag bearbeiten ──────────────────────────────────────────────────── */
+.entry-list li.entry-item { cursor: pointer; }
+.entry-main { flex: 1; min-width: 0; }
+.edit-dialog {
+  border: none;
+  border-radius: 12px;
+  padding: 16px;
+  width: min(92vw, 420px);
+  background: #fff;
+  color: inherit;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.25);
+}
+.edit-dialog::backdrop { background: rgba(0,0,0,0.45); }
+.edit-buttons { margin-top: 4px; align-items: center; }
+
+/* ── Hinweis-Leiste (Toast) ──────────────────────────────────────────────── */
+.toast {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: min(92vw, 480px);
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #1f2937;
+  color: #fff;
+  font-size: 0.9rem;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+}
+.toast[hidden] { display: none; }
+.toast.error { background: #a32d2d; }
+.toast-action {
+  background: none;
+  border: none;
+  color: #93c5fd;
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 2px 0;
+  white-space: nowrap;
+}
+.toast.error .toast-action { color: #fff; text-decoration: underline; }
+
+body.dark .edit-dialog { background: #1e1e1e; color: #f0f0f0; }
+body.dark .card-title { color: #ccc; }  /* fehlte beim manuellen Umschalten auf Dunkel */
+body.dark .toast { background: #f0f0f0; color: #111; }
+body.dark .toast .toast-action { color: #1d4ed8; }
+body.dark .toast.error { background: #e05444; color: #fff; }
+@media (prefers-color-scheme: dark) {
+  body:not(.light) .edit-dialog { background: #1e1e1e; color: #f0f0f0; }
+  body:not(.light) .toast { background: #f0f0f0; color: #111; }
+  body:not(.light) .toast .toast-action { color: #1d4ed8; }
+  body:not(.light) .toast.error { background: #e05444; color: #fff; }
+}
+
+/* ── Fixkosten mit Preisverlauf ──────────────────────────────────────────── */
+.fixed-list li.fixed-item {
+  display: block;
+  padding: 8px 0;
+}
+.fixed-item .fixed-row { display: flex; align-items: center; gap: 8px; }
+.fixed-item .fixed-row2 { margin-top: 2px; }
+.fixed-item .fixed-meta { flex: 1; font-size: 0.75rem; color: #888; }
+.fixed-item.ended .fixed-name,
+.fixed-item.ended .fixed-amt,
+.fixed-item.ended .fixed-cat { opacity: 0.5; }
+.fixed-list .fixed-actions { align-items: center; gap: 6px; }
+.fixed-change {
+  background: none;
+  border: 1px solid #2563eb;
+  color: #2563eb;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.fixed-end {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 1px solid #c0392b;
+  color: #c0392b;
+  border-radius: 6px;
+  padding: 3px 5px;
+  line-height: 0;
+}
+.fixed-history { margin-top: 4px; font-size: 0.78rem; color: #666; }
+.fixed-history summary { cursor: pointer; }
+.fixed-history ul { list-style: none; padding: 0; margin: 4px 0 0; }
+.fixed-list .fixed-history li {
+  display: flex; align-items: center; gap: 8px;
+  padding: 2px 0 2px 12px; border: none; font-size: 0.78rem;
+}
+.fixed-history li span:first-child { flex: 1; }
+.fixed-version-del {
+  background: none; border: none; color: #aaa; font-size: 0.8rem; padding: 0 4px;
+}
+.fixed-from-label { font-size: 0.8rem; grid-column: 1 / -1; }
+.fixed-add-row .cat-label,
+.fixed-add-row .cat-buttons { grid-column: 1 / -1; }
+.link-danger {
+  background: none; border: none; padding: 0;
+  color: #c0392b; font-size: 0.8rem; text-align: left; text-decoration: underline;
+}
+body.dark .fixed-change { border-color: #6b9cff; color: #6b9cff; }
+body.dark .fixed-end { border-color: #e05444; color: #e05444; }
+body.dark .fixed-history { color: #999; }
+body.dark .link-danger { color: #e05444; }
+
+/* ── Sperrbildschirm ─────────────────────────────────────────────────────── */
+/* Solange gesperrt, ist nur der Sperrbildschirm sichtbar. */
+body.locked > :not(.lock-screen):not(.toast):not(dialog) { display: none !important; }
+body.locked { padding-bottom: 0; }
+.lock-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.lock-screen[hidden] { display: none; }
+.lock-box { width: min(100%, 380px); text-align: center; }
+.lock-icon { font-size: 2.6rem; line-height: 1; }
+.lock-title { font-size: 1.2rem; margin: 8px 0 18px; }
+.lock-view { text-align: left; }
+.lock-view[hidden] { display: none; }
+#pwUnlockForm { margin-top: 18px; }
+.lock-text { margin: 0 0 12px; font-size: 0.95rem; }
+.lock-warn {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff7e6;
+  border: 1px solid #f0c36d;
+  font-size: 0.85rem;
+}
+.lock-check { display: flex; gap: 8px; align-items: flex-start; font-size: 0.9rem; }
+.lock-check input { width: auto; margin: 2px 0 0; flex-shrink: 0; }
+.lock-msg { min-height: 1.4em; margin: 14px 0 0; font-size: 0.9rem; color: #555; }
+.lock-msg.error { color: #c0392b; }
+.btn-big { padding: 14px; font-size: 1rem; }
+.topbar-actions { display: flex; gap: 8px; }
+
+body.dark .lock-warn { background: #2a2400; border-color: #92620a; }
+body.dark .lock-msg { color: #aaa; }
+body.dark .lock-msg.error { color: #f08070; }
+@media (prefers-color-scheme: dark) {
+  body:not(.light) .lock-warn { background: #2a2400; border-color: #92620a; }
+}
+button:disabled { opacity: 0.6; }
+
+/* ── Verschlüsselte ZIP ──────────────────────────────────────────────────── */
+.zip-toggle { display: flex; gap: 8px; align-items: center; }
+.zip-toggle input { width: auto; margin: 0; flex-shrink: 0; }
+
+/* Benutzername nur für Passwort-Manager (Proton Pass, Google …): vorhanden,
+   aber unsichtbar. Nicht per hidden/display:none, sonst übersehen sie ihn. */
+.pm-username {
+  position: absolute !important;
+  width: 1px !important; height: 1px !important;
+  padding: 0 !important; margin: -1px !important; border: 0 !important;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; opacity: 0;
 }
