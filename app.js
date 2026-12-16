@@ -19,7 +19,8 @@ const KEY_LAST_BACKUP = KEY_PREFIX + 'last_backup';
 // auch einer anderen App gehören könnten.
 (function migrateLegacyKeys() {
   try {
-    if (localStorage.getItem(KEY_MIGRATED)) return;
+    // Nach dem Verschlüsseln nie wieder unverschlüsselte Altdaten übernehmen.
+    if (localStorage.getItem(KEY_MIGRATED) || localStorage.getItem(KEY_PREFIX + 'vault_v1')) return;
 
     const isMonth   = v => typeof v === 'string' && /^\d{4}-\d{2}$/.test(v);
     const isObj     = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -61,7 +62,7 @@ const KEY_LAST_BACKUP = KEY_PREFIX + 'last_backup';
 })();
 
 // ── Version ────────────────────────────────────────────────────────────────
-const APP_VERSION = 'built: 2026-12-15T23:00:00Z';
+const APP_VERSION = 'built: 2026-12-16T00:00:00Z';
 
 // ── Hilfsfunktionen ────────────────────────────────────────────────────────
 
@@ -136,14 +137,14 @@ function hideToast() {
 
 function snapshotKeys(keys) {
   const snap = {};
-  keys.forEach(k => { snap[k] = localStorage.getItem(k); });
+  keys.forEach(k => { snap[k] = store.getItem(k); });
   return snap;
 }
 
 function restoreSnapshot(snap) {
   Object.entries(snap).forEach(([k, v]) => {
-    if (v === null) localStorage.removeItem(k);
-    else localStorage.setItem(k, v);
+    if (v === null) store.removeItem(k);
+    else store.setItem(k, v);
   });
   renderAll();
 }
@@ -158,31 +159,31 @@ function renderAll() {
   if (currentTab === 'analyse') renderAnalyse();
 }
 
-// ── localStorage-Helfer ────────────────────────────────────────────────────
+// ── Speicher-Helfer (store = verschlüsselter Tresor, siehe vault.js) ────────────────────────────────────────────────
 
 function loadEntries() {
-  try { return JSON.parse(localStorage.getItem(KEY) || '[]'); }
+  try { return JSON.parse(store.getItem(KEY) || '[]'); }
   catch { return []; }
 }
 function saveEntries(arr) {
-  localStorage.setItem(KEY, JSON.stringify(arr));
+  store.setItem(KEY, JSON.stringify(arr));
 }
 
 function loadBudget() {
-  const v = parseFloat(localStorage.getItem(KEY_BUDGET));
+  const v = parseFloat(store.getItem(KEY_BUDGET));
   return Number.isFinite(v) && v > 0 ? v : null;
 }
 function saveBudget(val) {
-  if (val === null) localStorage.removeItem(KEY_BUDGET);
-  else localStorage.setItem(KEY_BUDGET, String(val));
+  if (val === null) store.removeItem(KEY_BUDGET);
+  else store.setItem(KEY_BUDGET, String(val));
 }
 
 function loadIncomeMap() {
-  try { return JSON.parse(localStorage.getItem(KEY_INCOME) || '{}'); }
+  try { return JSON.parse(store.getItem(KEY_INCOME) || '{}'); }
   catch { return {}; }
 }
 function saveIncomeMap(map) {
-  localStorage.setItem(KEY_INCOME, JSON.stringify(map));
+  store.setItem(KEY_INCOME, JSON.stringify(map));
 }
 function getIncomeForMonth(monthKey) {
   const map = loadIncomeMap();
@@ -256,13 +257,13 @@ function migrateFixedV1(list) {
 }
 
 function loadFixedItems() {
-  const raw = localStorage.getItem(KEY_FIXED_V2);
+  const raw = store.getItem(KEY_FIXED_V2);
   if (raw !== null) {
     try { return JSON.parse(raw); } catch { return []; }
   }
   // Einmalige Umstellung (auch nach dem Laden einer alten Sicherung).
   // Der alte Key bleibt als Sicherheitskopie unangetastet.
-  const legacy = localStorage.getItem(KEY_FIXED);
+  const legacy = store.getItem(KEY_FIXED);
   if (legacy === null) return [];
   let items = [];
   try { items = migrateFixedV1(JSON.parse(legacy)); } catch { items = []; }
@@ -270,7 +271,7 @@ function loadFixedItems() {
   return items;
 }
 function saveFixedItems(items) {
-  localStorage.setItem(KEY_FIXED_V2, JSON.stringify(items));
+  store.setItem(KEY_FIXED_V2, JSON.stringify(items));
 }
 
 /** Gültige Preisversion einer Zahlung im Monat, oder null. */
@@ -308,11 +309,11 @@ function applyTheme(theme) {
   document.body.classList.remove('dark', 'light');
   document.body.classList.add(theme);
   document.getElementById('themeBtn').textContent = theme === 'dark' ? '☀️' : '🌙';
-  localStorage.setItem(KEY_THEME, theme);
+  store.setItem(KEY_THEME, theme);
 }
 
 function initTheme() {
-  const saved = localStorage.getItem(KEY_THEME);
+  const saved = store.getItem(KEY_THEME);
   if (saved) {
     applyTheme(saved);
   } else {
@@ -1282,11 +1283,11 @@ document.getElementById('saveBtn').addEventListener('click', () => {
 // ── Monatlicher Export-Reminder ────────────────────────────────────────────
 
 function wurdeExportiert(monthKey) {
-  return JSON.parse(localStorage.getItem(KEY_EXPORTED) || '[]').includes(monthKey);
+  return JSON.parse(store.getItem(KEY_EXPORTED) || '[]').includes(monthKey);
 }
 function markiereAlsExportiert(monthKey) {
-  const liste = JSON.parse(localStorage.getItem(KEY_EXPORTED) || '[]');
-  if (!liste.includes(monthKey)) { liste.push(monthKey); localStorage.setItem(KEY_EXPORTED, JSON.stringify(liste)); }
+  const liste = JSON.parse(store.getItem(KEY_EXPORTED) || '[]');
+  if (!liste.includes(monthKey)) { liste.push(monthKey); store.setItem(KEY_EXPORTED, JSON.stringify(liste)); }
 }
 
 /**
@@ -1364,27 +1365,25 @@ document.getElementById('clearBtn').addEventListener('click', () => {
   if (count === 0) { toast('Keine Ausgaben vorhanden.'); return; }
   if (!confirm(count + ' Ausgaben löschen?\n\nFixkosten, Einnahmen und Einstellungen bleiben erhalten.')) return;
   const snap = snapshotKeys([KEY]);
-  localStorage.removeItem(KEY);
+  store.removeItem(KEY);
   renderAll();
   toast(count + ' Ausgaben gelöscht.', { actionLabel: 'Rückgängig', onAction: () => restoreSnapshot(snap), duration: 15000 });
 });
 
 // ── Sicherung & Wiederherstellung (JSON) ───────────────────────────────────
 // Enthält alle Keys dieser App (Präfix 'finapp:'), außer dem Sicherungsdatum.
+// Ab Version 2 ist die Sicherung verschlüsselt: zum Laden braucht man das
+// Passwort, das beim Erstellen der Sicherung galt. Version 1 (unverschlüsselt)
+// kann weiterhin geladen werden.
 
 const BACKUP_FORMAT = 'finapp-backup';
 
 function appKeys() {
-  const keys = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (k && k.startsWith(KEY_PREFIX) && k !== KEY_LAST_BACKUP) keys.push(k);
-  }
-  return keys;
+  return store.keys().filter(k => k.startsWith(KEY_PREFIX) && k !== KEY_LAST_BACKUP);
 }
 
 function renderLastBackup() {
-  const raw = localStorage.getItem(KEY_LAST_BACKUP);
+  const raw = store.getItem(KEY_LAST_BACKUP);
   document.getElementById('lastBackupLabel').textContent = raw
     ? 'Letzte Sicherung: ' + new Date(raw).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })
     : 'Noch keine Sicherung erstellt.';
@@ -1392,14 +1391,15 @@ function renderLastBackup() {
 
 document.getElementById('backupBtn').addEventListener('click', async () => {
   const data = {};
-  appKeys().forEach(k => { data[k] = localStorage.getItem(k); });
-  const backup = { format: BACKUP_FORMAT, version: 1, createdAt: new Date().toISOString(), data };
+  appKeys().forEach(k => { data[k] = store.getItem(k); });
+  const createdAt = new Date().toISOString();
+  const backup = { format: BACKUP_FORMAT, version: 2, encrypted: true, createdAt, ...(await Vault.encryptBackup(data)) };
   const filename = 'finapp-sicherung-' + toDateStr(new Date()) + '.json';
   const done = await shareOrDownloadFile(JSON.stringify(backup, null, 2), filename, 'application/json', 'Ausgaben-Tracker Sicherung');
   if (!done) return;
-  localStorage.setItem(KEY_LAST_BACKUP, backup.createdAt);
+  store.setItem(KEY_LAST_BACKUP, backup.createdAt);
   renderLastBackup();
-  toast('Sicherung erstellt (' + loadEntries().length + ' Ausgaben).');
+  toast('Verschlüsselte Sicherung erstellt (' + loadEntries().length + ' Ausgaben). Zum Laden wird dein aktuelles Passwort gebraucht.', { duration: 6000 });
 });
 
 const restoreFileEl = document.getElementById('restoreFile');
@@ -1412,7 +1412,20 @@ restoreFileEl.addEventListener('change', async () => {
 
   let backup;
   try { backup = JSON.parse(await file.text()); } catch { backup = null; }
-  const data = backup && backup.format === BACKUP_FORMAT && backup.data;
+  let data = backup && backup.format === BACKUP_FORMAT && backup.data;
+  if (backup && backup.format === BACKUP_FORMAT && backup.encrypted) {
+    data = null;
+    let msg = 'Passwort, das beim Erstellen der Sicherung galt:';
+    while (!data) {
+      const pw = await askPassphrase('Sicherung entschlüsseln', msg);
+      if (pw === null) return;
+      try { data = await Vault.decryptBackup(backup, pw); }
+      catch (err) {
+        if (err.code !== 'WRONG_PASSWORD') { toast('Sicherung beschädigt oder unlesbar.', { error: true }); return; }
+        msg = 'Falsches Passwort. Bitte erneut versuchen:';
+      }
+    }
+  }
   const validData = data && typeof data === 'object' && !Array.isArray(data)
     && Object.entries(data).every(([k, v]) => k.startsWith(KEY_PREFIX) && typeof v === 'string');
   let entries = null;
@@ -1427,8 +1440,8 @@ restoreFileEl.addEventListener('change', async () => {
 
   const keysBefore = appKeys();
   const snap = snapshotKeys([...new Set([...keysBefore, ...Object.keys(data)])]);
-  keysBefore.forEach(k => localStorage.removeItem(k));
-  Object.entries(data).forEach(([k, v]) => { if (k !== KEY_LAST_BACKUP) localStorage.setItem(k, v); });
+  keysBefore.forEach(k => store.removeItem(k));
+  Object.entries(data).forEach(([k, v]) => { if (k !== KEY_LAST_BACKUP && k !== Vault.VAULT_KEY) store.setItem(k, v); });
   initTheme();
   renderAll();
   toast('Sicherung geladen: ' + entries.length + ' Ausgaben.', { actionLabel: 'Rückgängig', onAction: () => { restoreSnapshot(snap); initTheme(); }, duration: 15000 });
@@ -1446,19 +1459,28 @@ function initExport() {
 
 // ── Start ──────────────────────────────────────────────────────────────────
 
-document.getElementById('entryDate').value = toDateStr(new Date());
-document.getElementById('entryDate').max   = toDateStr(new Date());
-renderMonthSummary();
-renderList();
-initExport();
-renderLastBackup();
-pruefeMonatsExport();
+// Theme sofort (liegt unverschlüsselt), alles andere erst nach dem Entsperren
+// (siehe lock.js, das startApp() aufruft).
 initTheme();
 document.getElementById('versionLabel').textContent = APP_VERSION;
+
+function startApp() {
+  document.getElementById('entryDate').value = toDateStr(new Date());
+  document.getElementById('entryDate').max   = toDateStr(new Date());
+  renderMonthSummary();
+  renderList();
+  initExport();
+  renderLastBackup();
+  pruefeMonatsExport();
+}
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('service-worker.js').then(reg => {
     reg.update();
-    navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
+    // Neue Version: im entsperrten Zustand nicht mitten in der Nutzung neu laden
+    // (das würde sperren), sondern beim nächsten Sperren – das lädt ohnehin neu.
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!Vault.isUnlocked()) window.location.reload();
+    });
   }).catch(() => {});
 }

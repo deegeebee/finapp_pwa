@@ -7,12 +7,58 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="manifest" href="manifest.json" />
 </head>
-<body>
+<body class="locked">
+
+  <!-- ── Sperrbildschirm / Einrichtung (siehe lock.js) ── -->
+  <div id="lockScreen" class="lock-screen">
+    <div class="lock-box">
+      <div class="lock-icon" aria-hidden="true">🔒</div>
+      <h2 class="lock-title">Ausgaben-Tracker</h2>
+
+      <!-- Entsperren -->
+      <div id="lockUnlock" class="lock-view" hidden>
+        <button type="button" id="bioUnlockBtn" class="btn-primary btn-full btn-big">👆 Mit Fingerabdruck entsperren</button>
+        <form id="pwUnlockForm" class="form">
+          <input type="text" autocomplete="username" value="Ausgaben-Tracker" hidden readonly />
+          <label id="unlockPwLabel">Passwort <input type="password" id="unlockPw" autocomplete="current-password" /></label>
+          <button type="submit" class="btn-secondary btn-full">Mit Passwort entsperren</button>
+        </form>
+      </div>
+
+      <!-- Erstes Einrichten -->
+      <form id="lockSetup" class="lock-view form" hidden>
+        <p id="setupIntro" class="lock-text"></p>
+        <input type="text" autocomplete="username" value="Ausgaben-Tracker" hidden readonly />
+        <label>Passwort (mindestens 8 Zeichen)
+          <input type="password" id="setupPw" autocomplete="new-password" />
+        </label>
+        <label>Passwort wiederholen
+          <input type="password" id="setupPw2" autocomplete="new-password" />
+        </label>
+        <p class="lock-warn">⚠️ <strong>Passwort vergessen = Daten weg.</strong> Es gibt keine Wiederherstellung, auch nicht durch den Entwickler. Der Fingerabdruck ist nur eine Abkürzung: Geht der Passkey verloren (neues Handy, Passkey gelöscht), brauchst du das Passwort.</p>
+        <label class="lock-check"><input type="checkbox" id="setupAck" /> Verstanden, ich bewahre das Passwort sicher auf.</label>
+        <button type="submit" class="btn-primary btn-full">Verschlüsseln</button>
+        <button type="button" id="setupPlainBackupBtn" class="btn-secondary btn-full" hidden>Vorher unverschlüsselte Sicherung speichern</button>
+      </form>
+
+      <!-- Fingerabdruck anbieten -->
+      <div id="lockBioOffer" class="lock-view" hidden>
+        <p class="lock-text">Möchtest du die App künftig mit dem Fingerabdruck entsperren, so wie dein Handy?</p>
+        <button type="button" id="bioOfferYes" class="btn-primary btn-full btn-big">👆 Fingerabdruck einrichten</button>
+        <button type="button" id="bioOfferNo" class="btn-secondary btn-full" style="margin-top:8px">Später</button>
+      </div>
+
+      <p id="lockMsg" class="lock-msg" role="status" aria-live="polite"></p>
+    </div>
+  </div>
 
   <!-- ── Top bar ── -->
   <header class="topbar">
     <span id="topbarTitle" class="topbar-title">Erfassen</span>
-    <button id="themeBtn" class="icon-btn" title="Theme umschalten">☀️</button>
+    <span class="topbar-actions">
+      <button id="lockBtn" class="icon-btn" title="Jetzt sperren">🔒</button>
+      <button id="themeBtn" class="icon-btn" title="Theme umschalten">☀️</button>
+    </span>
   </header>
 
   <!-- ── Tab-Inhalte ── -->
@@ -218,10 +264,24 @@
         </div>
       </div>
 
+      <!-- Sicherheit -->
+      <div class="card" style="margin-top:12px">
+        <h3 class="card-title">Sicherheit</h3>
+        <p class="small hint-text">Alle Daten sind verschlüsselt. Nach 2 Minuten ohne Benutzung sperrt die App automatisch.</p>
+        <p id="bioStatus" class="small" style="margin:8px 0 0"></p>
+        <div class="buttons" style="margin-top:8px">
+          <button id="bioEnableBtn" class="btn-primary" hidden>👆 Fingerabdruck einrichten</button>
+          <button id="bioDisableBtn" class="btn-secondary" hidden>Fingerabdruck entfernen</button>
+          <button id="changePwBtn" class="btn-secondary">Passwort ändern</button>
+          <button id="lockNowBtn" class="btn-secondary">🔒 Jetzt sperren</button>
+        </div>
+        <p class="small hint-text" style="margin-top:6px">Passwort vergessen = Daten weg. Der Fingerabdruck ersetzt das Passwort nicht.</p>
+      </div>
+
       <!-- Daten -->
       <div class="card" style="margin-top:12px">
         <h3 class="card-title">Daten</h3>
-        <p class="small hint-text">Die Daten liegen nur auf diesem Gerät. Eine Sicherung enthält Ausgaben, Fixkosten, Einnahmen und Einstellungen.</p>
+        <p class="small hint-text">Die Daten liegen nur auf diesem Gerät. Eine Sicherung enthält Ausgaben, Fixkosten, Einnahmen und Einstellungen. Sie ist verschlüsselt und lässt sich mit dem Passwort öffnen, das beim Erstellen galt.</p>
         <div class="buttons" style="margin-top:8px">
           <button id="backupBtn" class="btn-primary">💾 Sicherung erstellen</button>
           <button id="restoreBtn" class="btn-secondary">Sicherung laden</button>
@@ -314,6 +374,22 @@
     </form>
   </dialog>
 
+  <!-- ── Passwort-Abfrage ── -->
+  <dialog id="pwDialog" class="edit-dialog">
+    <form id="pwDialogForm" class="form">
+      <h3 id="pwDialogTitle" class="card-title"></h3>
+      <input type="text" autocomplete="username" value="Ausgaben-Tracker" hidden readonly />
+      <label><span id="pwDialogText"></span>
+        <input type="password" id="pwDialogInput" autocomplete="current-password" />
+      </label>
+      <div class="buttons edit-buttons">
+        <span style="flex:1"></span>
+        <button type="button" id="pwDialogCancel" class="btn-secondary">Abbrechen</button>
+        <button type="submit" class="btn-primary">OK</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- ── Hinweis-Leiste (ersetzt blockierende Popups) ── -->
   <div id="toast" class="toast" role="status" aria-live="polite" hidden>
     <span id="toastMsg"></span>
@@ -341,6 +417,8 @@
   </nav>
 
   <script src="chart.umd.js"></script>
+  <script src="vault.js"></script>
   <script src="app.js"></script>
+  <script src="lock.js"></script>
 </body>
 </html>
