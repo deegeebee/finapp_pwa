@@ -774,3 +774,12 @@ button:disabled { opacity: 0.6; }
 /* ── Verschlüsselte ZIP ──────────────────────────────────────────────────── */
 .zip-toggle { display: flex; gap: 8px; align-items: center; }
 .zip-toggle input { width: auto; margin: 0; flex-shrink: 0; }
+
+/* Benutzername nur für Passwort-Manager (Proton Pass, Google …): vorhanden,
+   aber unsichtbar. Nicht per hidden/display:none, sonst übersehen sie ihn. */
+.pm-username {
+  position: absolute !important;
+  width: 1px !important; height: 1px !important;
+  padding: 0 !important; margin: -1px !important; border: 0 !important;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; opacity: 0;
+}

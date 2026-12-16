@@ -62,7 +62,7 @@ const KEY_LAST_BACKUP = KEY_PREFIX + 'last_backup';
 })();
 
 // ── Version ────────────────────────────────────────────────────────────────
-const APP_VERSION = 'built: 2026-12-16T17:30:00Z';
+const APP_VERSION = 'built: 2026-12-16T18:00:00Z';
 
 // ── Hilfsfunktionen ────────────────────────────────────────────────────────
 
