@@ -209,6 +209,11 @@
         <label class="dialog-label" style="margin-top:8px">Dateiname
           <input type="text" id="exportFilename" />
         </label>
+        <label class="zip-toggle" style="margin-top:10px">
+          <input type="checkbox" id="exportZip" checked />
+          Als verschlüsselte ZIP (AES-256, mit Passwort)
+        </label>
+        <p id="exportZipHint" class="small hint-text" style="margin:4px 0 0">Öffnen mit 7-Zip (Windows) oder „7z x“ bzw. Archivmanager (Linux). Das Passwort wird nirgends gespeichert.</p>
         <p id="exportCount" class="small" style="margin:6px 0 0"></p>
         <button id="exportConfirmBtn" class="btn-primary btn-full" style="margin-top:10px">Exportieren</button>
       </div>
@@ -390,6 +395,27 @@
     </form>
   </dialog>
 
+  <!-- ── Passwort für verschlüsselte ZIP ── -->
+  <dialog id="zipPwDialog" class="edit-dialog">
+    <form id="zipPwForm" class="form">
+      <h3 class="card-title">Passwort für die ZIP-Datei</h3>
+      <input type="text" autocomplete="username" value="Ausgaben-Export" hidden readonly />
+      <label>Passwort (mindestens 8 Zeichen)
+        <input type="password" id="zipPw1" autocomplete="new-password" />
+      </label>
+      <label>Passwort wiederholen
+        <input type="password" id="zipPw2" autocomplete="new-password" />
+      </label>
+      <p class="small hint-text" style="margin:0">Ohne dieses Passwort lässt sich die Datei nicht öffnen.</p>
+      <p id="zipPwMsg" class="small" style="margin:0;color:#c0392b"></p>
+      <div class="buttons edit-buttons">
+        <span style="flex:1"></span>
+        <button type="button" id="zipPwCancel" class="btn-secondary">Abbrechen</button>
+        <button type="submit" class="btn-primary">Exportieren</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- ── Hinweis-Leiste (ersetzt blockierende Popups) ── -->
   <div id="toast" class="toast" role="status" aria-live="polite" hidden>
     <span id="toastMsg"></span>
@@ -417,8 +443,10 @@
   </nav>
 
   <script src="chart.umd.js"></script>
+  <script src="zip.min.js"></script>
   <script src="vault.js"></script>
   <script src="app.js"></script>
   <script src="lock.js"></script>
+  <script src="csvzip.js"></script>
 </body>
 </html>

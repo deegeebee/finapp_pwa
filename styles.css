@@ -770,3 +770,7 @@ body.dark .lock-msg.error { color: #f08070; }
   body:not(.light) .lock-warn { background: #2a2400; border-color: #92620a; }
 }
 button:disabled { opacity: 0.6; }
+
+/* ── Verschlüsselte ZIP ──────────────────────────────────────────────────── */
+.zip-toggle { display: flex; gap: 8px; align-items: center; }
+.zip-toggle input { width: auto; margin: 0; flex-shrink: 0; }
