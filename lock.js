@@ -163,11 +163,21 @@ function bioSetupErrorText(err) {
 }
 
 let lastBioError = '';
+/** Rückfrage, bevor die schwächere Fingerabdruck-Sperre eingerichtet wird. */
+async function confirmGateMode() {
+  return confirm(
+    'Dein Passkey kann keinen Schlüssel liefern. Stattdessen die einfache Fingerabdruck-Sperre einrichten?\n\n' +
+    'Entsperren: App öffnen, Finger auflegen – fertig.\n\n' +
+    'Aber schwächer: Der Entsperr-Schlüssel liegt dann in den Browserdaten auf diesem Handy. ' +
+    'Andere Apps kommen nicht heran, aber wer die Daten des Handys auslesen kann (Root, USB-Debugging), ' +
+    'braucht dein Passwort nicht. Das Passwort funktioniert weiterhin.');
+}
+
 async function setupBio() {
   try {
-    await Vault.enableBio();
+    const mode = await Vault.enableBio({ allowGate: confirmGateMode });
     lastBioError = '';
-    return { ok: true };
+    return { ok: true, mode };
   } catch (err) {
     console.warn('[finapp] Fingerabdruck einrichten fehlgeschlagen:', err);
     lastBioError = 'Fingerabdruck nicht eingerichtet: ' + bioSetupErrorText(err) +
@@ -192,7 +202,10 @@ function renderSecurityCard() {
   const has = Vault.hasBio();
   document.getElementById('bioStatus').textContent = !Vault.bioAvailable()
     ? 'Fingerabdruck: in diesem Browser nicht verfügbar.'
-    : has ? 'Fingerabdruck: eingerichtet.' : 'Fingerabdruck: nicht eingerichtet.';
+    : !has ? 'Fingerabdruck: nicht eingerichtet.'
+    : Vault.bioMode() === 'gate'
+      ? 'Fingerabdruck: eingerichtet (einfache Fingerabdruck-Sperre, Schlüssel liegt auf dem Gerät).'
+      : 'Fingerabdruck: eingerichtet (Schlüssel aus dem Passkey).';
   document.getElementById('bioEnableBtn').hidden  = has || !Vault.bioAvailable();
   document.getElementById('bioDisableBtn').hidden = !has;
   // Fehler bleibt stehen (statt nur kurz als Hinweis), damit man ihn lesen kann.

@@ -11,6 +11,12 @@
 //         Runden, zufälliges Salz) → funktioniert immer;
 //       – optional mit einem Schlüssel aus dem Fingerabdruck-Passkey
 //         (WebAuthn-Erweiterung „PRF“ + HKDF).
+//       – Ersatz, wenn der Passkey-Anbieter kein PRF kann („Fingerabdruck-
+//         Sperre“): mit einem nicht exportierbaren Geräteschlüssel in
+//         IndexedDB; den gibt die App erst nach erfolgreicher Android-
+//         Fingerabdruckprüfung (WebAuthn, userVerification) frei. Schwächer:
+//         Wer die Browserdaten des Handys auslesen kann (Root/USB-Debugging),
+//         braucht kein Passwort.
 //   • Passwort ändern oder Fingerabdruck an/aus packt nur den DEK neu ein,
 //     die Daten selbst bleiben unverändert.
 //
@@ -135,7 +141,12 @@ const Vault = (() => {
     return !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
   }
 
-  async function prfAssert(credId, prfSalt) {
+  /**
+   * Fingerabdruck-Abfrage über den Passkey. Ergebnis: { prf, verified }.
+   * prf = PRF-Geheimnis oder null; verified = Gerät meldet erfolgreiche
+   * Nutzerprüfung (Fingerabdruck/PIN, UV-Bit in authenticatorData).
+   */
+  async function assertPasskey(credId, prfSalt) {
     const cred = await navigator.credentials.get({
       publicKey: {
         challenge: rand(32),            // ohne Server: Sicherheit kommt aus dem PRF-Geheimnis
@@ -143,14 +154,41 @@ const Vault = (() => {
         allowCredentials: [{ type: 'public-key', id: unb64(credId), transports: ['internal', 'hybrid'] }],
         userVerification: 'required',
         timeout: 60000,
-        extensions: { prf: { eval: { first: unb64(prfSalt) } } },
+        ...(prfSalt ? { extensions: { prf: { eval: { first: unb64(prfSalt) } } } } : {}),
       },
     });
     const res = cred.getClientExtensionResults();
     const out = res && res.prf && res.prf.results && res.prf.results.first;
-    if (!out) throw Object.assign(new Error('Dieses Gerät liefert keinen Schlüssel aus dem Fingerabdruck (PRF wird nicht unterstützt).'), { code: 'NO_PRF' });
-    return new Uint8Array(out);
+    const authData = new Uint8Array(cred.response.authenticatorData);
+    return { prf: out ? new Uint8Array(out) : null, verified: authData.length > 32 && (authData[32] & 0x04) !== 0 };
   }
+
+  async function prfAssert(credId, prfSalt) {
+    const { prf } = await assertPasskey(credId, prfSalt);
+    if (!prf) throw Object.assign(new Error('Dieses Gerät liefert keinen Schlüssel aus dem Fingerabdruck (PRF wird nicht unterstützt).'), { code: 'NO_PRF' });
+    return prf;
+  }
+
+  // ── Geräteschlüssel für die Fingerabdruck-Sperre (IndexedDB) ──
+  // Nicht exportierbarer CryptoKey: JavaScript kann ihn benutzen, aber nicht auslesen.
+  const IDB_NAME = 'finapp-keystore', IDB_STORE = 'keys', GATE_KEY_ID = 'gate-key-v1';
+  function idb(mode, fn) {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(IDB_NAME, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore(IDB_STORE);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const tx = db.transaction(IDB_STORE, mode);
+        const req = fn(tx.objectStore(IDB_STORE));
+        tx.oncomplete = () => { db.close(); resolve(req && req.result); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+    });
+  }
+  const gateKeyGet = () => idb('readonly', st => st.get(GATE_KEY_ID));
+  const gateKeyPut = key => idb('readwrite', st => st.put(key, GATE_KEY_ID));
+  const gateKeyDel = () => idb('readwrite', st => st.delete(GATE_KEY_ID));
 
   // ── Öffentliche Schnittstelle ──
   return {
@@ -159,6 +197,8 @@ const Vault = (() => {
     exists: () => !!readVault(),
     isUnlocked: () => !!dek,
     hasBio: () => { const v = readVault(); return !!(v && v.bio); },
+    /** 'prf' (volle Stärke), 'gate' (Fingerabdruck-Sperre) oder null */
+    bioMode: () => { const v = readVault(); return v && v.bio ? (v.bio.mode || 'prf') : null; },
     bioAvailable,
 
     /** Legt den Tresor an. initialMap: bisherige (unverschlüsselte) Daten. */
@@ -188,6 +228,17 @@ const Vault = (() => {
     async unlockWithBio() {
       const v = readVault();
       if (!v || !v.bio) throw new Error('Kein Fingerabdruck eingerichtet.');
+      if (v.bio.mode === 'gate') {
+        const { verified } = await assertPasskey(v.bio.credId, null);
+        if (!verified) throw new Error('Fingerabdruck wurde nicht bestätigt.');
+        const gateKey = await gateKeyGet();
+        if (!gateKey) throw Object.assign(new Error('Geräteschlüssel fehlt. Bitte mit Passwort entsperren und Fingerabdruck neu einrichten.'), { code: 'BIO_MISMATCH' });
+        let key;
+        try { key = await unwrapDek(gateKey, v.bio); }
+        catch { throw Object.assign(new Error('Der Fingerabdruck-Schlüssel passt nicht mehr. Bitte mit Passwort entsperren und Fingerabdruck neu einrichten.'), { code: 'BIO_MISMATCH' }); }
+        await finishUnlock(key);
+        return;
+      }
       const prf = await prfAssert(v.bio.credId, v.bio.prfSalt);
       let key;
       try { key = await unwrapDek(await prfKek(prf), v.bio); }
@@ -195,8 +246,12 @@ const Vault = (() => {
       await finishUnlock(key);
     },
 
-    /** Richtet Fingerabdruck-Entsperren ein (zwei Abfragen auf manchen Geräten). */
-    async enableBio() {
+    /**
+     * Richtet Fingerabdruck-Entsperren ein (zwei Abfragen auf manchen Geräten).
+     * allowGate: async () => boolean – wird gefragt, wenn der Passkey kein PRF
+     * kann; true = schwächere Fingerabdruck-Sperre einrichten.
+     */
+    async enableBio({ allowGate } = {}) {
       if (!dek) throw new Error('Gesperrt.');
       if (!bioAvailable()) throw new Error('Dieser Browser unterstützt keine Passkeys.');
       const prfSalt = rand(32);
@@ -251,28 +306,48 @@ const Vault = (() => {
           }
         } catch { /* optional */ }
       };
-      if (ext.prf && ext.prf.enabled === false) {
+      // Manche Geräte (u. a. Android) liefern das PRF-Ergebnis erst beim Anmelden.
+      let prf = ext.prf && ext.prf.results && ext.prf.results.first ? new Uint8Array(ext.prf.results.first) : null;
+      let verified = false;
+      if (!prf && !(ext.prf && ext.prf.enabled === false)) {
+        try { ({ prf, verified } = await assertPasskey(credId, b64(prfSalt))); }
+        catch (err) { discard(); throw withTried(err); }
+      }
+      if (prf) {
+        const box = await wrapDek(await prfKek(prf), dek);
+        const v = readVault();
+        v.bio = { mode: 'prf', credId, prfSalt: b64(prfSalt), iv: box.iv, ct: box.ct, createdAt: new Date().toISOString() };
+        writeVault(v);
+        return 'prf';
+      }
+
+      // Kein PRF: auf Wunsch die Fingerabdruck-Sperre einrichten.
+      if (!allowGate || !(await allowGate())) {
         discard();
         throw withTried(Object.assign(new Error('NO_PRF'), { code: 'NO_PRF' }));
       }
-      // Manche Geräte (u. a. Android) liefern das PRF-Ergebnis erst beim Anmelden.
-      let prf = ext.prf && ext.prf.results && ext.prf.results.first ? new Uint8Array(ext.prf.results.first) : null;
-      if (!prf) {
-        try { prf = await prfAssert(credId, b64(prfSalt)); }
-        catch (err) { if (err.code === 'NO_PRF') discard(); throw withTried(err); }
+      if (!verified) {
+        try { ({ verified } = await assertPasskey(credId, null)); }
+        catch (err) { discard(); throw withTried(err); }
       }
-      const box = await wrapDek(await prfKek(prf), dek);
+      if (!verified) { discard(); throw withTried(new Error('Das Gerät hat den Fingerabdruck nicht bestätigt.')); }
+      const gateKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      await gateKeyPut(gateKey);
+      const box = await wrapDek(gateKey, dek);
       const v = readVault();
-      v.bio = { credId, prfSalt: b64(prfSalt), iv: box.iv, ct: box.ct, createdAt: new Date().toISOString() };
+      v.bio = { mode: 'gate', credId, iv: box.iv, ct: box.ct, createdAt: new Date().toISOString() };
       writeVault(v);
+      return 'gate';
     },
 
     disableBio() {
       const v = readVault();
       if (!v || !v.bio) return;
       const credId = v.bio.credId;
+      const wasGate = v.bio.mode === 'gate';
       v.bio = null;
       writeVault(v);
+      if (wasGate) gateKeyDel().catch(() => {});
       // Passwort-Manager bitten, den nicht mehr gebrauchten Passkey zu entfernen (Chrome ≥ 132).
       try {
         if (PublicKeyCredential.signalUnknownCredential) {
