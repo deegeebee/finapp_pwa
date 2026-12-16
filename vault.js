@@ -207,18 +207,31 @@ const Vault = (() => {
           challenge: rand(32),
           pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
           authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'required' },
+          hints: ['client-device'],
           timeout: 60000,
           extensions: { prf: { eval: { first: prfSalt } } },
         },
       });
       const credId = b64(cred.rawId);
       const ext = cred.getClientExtensionResults();
+      // Passkey wurde angelegt, taugt aber nicht: beim Passwort-Manager wieder abmelden.
+      const discard = () => {
+        try {
+          if (PublicKeyCredential.signalUnknownCredential) {
+            PublicKeyCredential.signalUnknownCredential({ rpId: location.hostname, credentialId: b64url(cred.rawId) }).catch(() => {});
+          }
+        } catch { /* optional */ }
+      };
       if (ext.prf && ext.prf.enabled === false) {
-        throw Object.assign(new Error('Dieses Gerät kann aus dem Fingerabdruck keinen Schlüssel ableiten (PRF fehlt).'), { code: 'NO_PRF' });
+        discard();
+        throw Object.assign(new Error('NO_PRF'), { code: 'NO_PRF' });
       }
       // Manche Geräte (u. a. Android) liefern das PRF-Ergebnis erst beim Anmelden.
       let prf = ext.prf && ext.prf.results && ext.prf.results.first ? new Uint8Array(ext.prf.results.first) : null;
-      if (!prf) prf = await prfAssert(credId, b64(prfSalt));
+      if (!prf) {
+        try { prf = await prfAssert(credId, b64(prfSalt)); }
+        catch (err) { if (err.code === 'NO_PRF') discard(); throw err; }
+      }
       const box = await wrapDek(await prfKek(prf), dek);
       const v = readVault();
       v.bio = { credId, prfSalt: b64(prfSalt), iv: box.iv, ct: box.ct, createdAt: new Date().toISOString() };

@@ -140,13 +140,33 @@ viewSetup.addEventListener('submit', async ev => {
   }
 });
 
+/** Verständliche Meldung für Fehler beim Einrichten des Fingerabdrucks. */
+function bioSetupErrorText(err) {
+  if (err.code === 'NO_PRF') {
+    return 'Der gewählte Passkey-Speicher kann daraus keinen Schlüssel ableiten (WebAuthn-PRF fehlt). ' +
+      'Das ist z. B. bei manchen Passwort-Managern wie Proton Pass der Fall. ' +
+      'Bitte erneut versuchen und beim Speichern des Passkeys „Google Passwortmanager“ wählen.';
+  }
+  if (err.name === 'NotAllowedError') {
+    return 'Abgebrochen oder vom Gerät abgelehnt (NotAllowedError). Ist eine Displaysperre mit Fingerabdruck eingerichtet? ' +
+      'Falls ein anderer Passwort-Manager angeboten wurde: „Google Passwortmanager“ wählen.';
+  }
+  if (err.name === 'InvalidStateError') return 'Für diese App gibt es auf dem Gerät schon einen Passkey (InvalidStateError).';
+  if (err.name === 'NotSupportedError') return 'Dieses Gerät unterstützt solche Passkeys nicht (NotSupportedError).';
+  if (err.name === 'SecurityError') return 'Sicherheitsfehler: Die App muss über https geöffnet sein (SecurityError).';
+  return (err.message || String(err)) + (err.name && err.name !== 'Error' ? ' (' + err.name + ')' : '');
+}
+
+let lastBioError = '';
 async function setupBio() {
   try {
     await Vault.enableBio();
+    lastBioError = '';
     return { ok: true };
   } catch (err) {
     console.warn('[finapp] Fingerabdruck einrichten fehlgeschlagen:', err);
-    return { ok: false, msg: err.name === 'NotAllowedError' ? 'Abgebrochen.' : (err.message || String(err)) };
+    lastBioError = 'Fingerabdruck nicht eingerichtet: ' + bioSetupErrorText(err);
+    return { ok: false, msg: bioSetupErrorText(err) };
   }
 }
 
@@ -169,6 +189,10 @@ function renderSecurityCard() {
     : has ? 'Fingerabdruck: eingerichtet.' : 'Fingerabdruck: nicht eingerichtet.';
   document.getElementById('bioEnableBtn').hidden  = has || !Vault.bioAvailable();
   document.getElementById('bioDisableBtn').hidden = !has;
+  // Fehler bleibt stehen (statt nur kurz als Hinweis), damit man ihn lesen kann.
+  const errEl = document.getElementById('bioError');
+  errEl.textContent = has ? '' : lastBioError;
+  errEl.hidden = has || !lastBioError;
 }
 
 document.getElementById('bioEnableBtn').addEventListener('click', async ev => {
@@ -177,7 +201,8 @@ document.getElementById('bioEnableBtn').addEventListener('click', async ev => {
   const res = await setupBio();
   btn.disabled = false;
   renderSecurityCard();
-  toast(res.ok ? 'Fingerabdruck eingerichtet.' : 'Fingerabdruck nicht eingerichtet: ' + res.msg, { error: !res.ok, duration: res.ok ? 2500 : 7000 });
+  if (res.ok) toast('Fingerabdruck eingerichtet.');
+  else toast('Fingerabdruck nicht eingerichtet, Details unter „Sicherheit“.', { error: true, duration: 5000 });
 });
 
 document.getElementById('bioDisableBtn').addEventListener('click', () => {

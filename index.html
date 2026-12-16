@@ -18,22 +18,22 @@
       <!-- Entsperren -->
       <div id="lockUnlock" class="lock-view" hidden>
         <button type="button" id="bioUnlockBtn" class="btn-primary btn-full btn-big">👆 Mit Fingerabdruck entsperren</button>
-        <form id="pwUnlockForm" class="form">
-          <input type="text" autocomplete="username" value="Ausgaben-Tracker" hidden readonly />
-          <label id="unlockPwLabel">Passwort <input type="password" id="unlockPw" autocomplete="current-password" /></label>
+        <form method="post" action="#" id="pwUnlockForm" class="form">
+          <input type="text" class="pm-username" name="username" autocomplete="username" value="Ausgaben-Tracker" tabindex="-1" readonly />
+          <label id="unlockPwLabel">Passwort <input type="password" id="unlockPw" name="password" autocomplete="current-password" /></label>
           <button type="submit" class="btn-secondary btn-full">Mit Passwort entsperren</button>
         </form>
       </div>
 
       <!-- Erstes Einrichten -->
-      <form id="lockSetup" class="lock-view form" hidden>
+      <form method="post" action="#" id="lockSetup" class="lock-view form" hidden>
         <p id="setupIntro" class="lock-text"></p>
-        <input type="text" autocomplete="username" value="Ausgaben-Tracker" hidden readonly />
+        <input type="text" class="pm-username" name="username" autocomplete="username" value="Ausgaben-Tracker" tabindex="-1" readonly />
         <label>Passwort (mindestens 8 Zeichen)
-          <input type="password" id="setupPw" autocomplete="new-password" />
+          <input type="password" id="setupPw" name="new-password" autocomplete="new-password" />
         </label>
         <label>Passwort wiederholen
-          <input type="password" id="setupPw2" autocomplete="new-password" />
+          <input type="password" id="setupPw2" name="confirm-password" autocomplete="new-password" />
         </label>
         <p class="lock-warn">⚠️ <strong>Passwort vergessen = Daten weg.</strong> Es gibt keine Wiederherstellung, auch nicht durch den Entwickler. Der Fingerabdruck ist nur eine Abkürzung: Geht der Passkey verloren (neues Handy, Passkey gelöscht), brauchst du das Passwort.</p>
         <label class="lock-check"><input type="checkbox" id="setupAck" /> Verstanden, ich bewahre das Passwort sicher auf.</label>
@@ -274,6 +274,7 @@
         <h3 class="card-title">Sicherheit</h3>
         <p class="small hint-text">Alle Daten sind verschlüsselt. Nach 2 Minuten ohne Benutzung sperrt die App automatisch.</p>
         <p id="bioStatus" class="small" style="margin:8px 0 0"></p>
+        <p id="bioError" class="small lock-msg error" style="margin:4px 0 0" hidden></p>
         <div class="buttons" style="margin-top:8px">
           <button id="bioEnableBtn" class="btn-primary" hidden>👆 Fingerabdruck einrichten</button>
           <button id="bioDisableBtn" class="btn-secondary" hidden>Fingerabdruck entfernen</button>
@@ -381,11 +382,11 @@
 
   <!-- ── Passwort-Abfrage ── -->
   <dialog id="pwDialog" class="edit-dialog">
-    <form id="pwDialogForm" class="form">
+    <form method="post" action="#" id="pwDialogForm" class="form">
       <h3 id="pwDialogTitle" class="card-title"></h3>
-      <input type="text" autocomplete="username" value="Ausgaben-Tracker" hidden readonly />
+      <input type="text" class="pm-username" name="username" autocomplete="username" value="Ausgaben-Tracker" tabindex="-1" readonly />
       <label><span id="pwDialogText"></span>
-        <input type="password" id="pwDialogInput" autocomplete="current-password" />
+        <input type="password" id="pwDialogInput" name="password" autocomplete="current-password" />
       </label>
       <div class="buttons edit-buttons">
         <span style="flex:1"></span>
@@ -397,14 +398,14 @@
 
   <!-- ── Passwort für verschlüsselte ZIP ── -->
   <dialog id="zipPwDialog" class="edit-dialog">
-    <form id="zipPwForm" class="form">
+    <form method="post" action="#" id="zipPwForm" class="form">
       <h3 class="card-title">Passwort für die ZIP-Datei</h3>
-      <input type="text" autocomplete="username" value="Ausgaben-Export" hidden readonly />
+      <input type="text" class="pm-username" name="username" autocomplete="username" value="Ausgaben-Export" tabindex="-1" readonly />
       <label>Passwort (mindestens 8 Zeichen)
-        <input type="password" id="zipPw1" autocomplete="new-password" />
+        <input type="password" id="zipPw1" name="new-password" autocomplete="new-password" />
       </label>
       <label>Passwort wiederholen
-        <input type="password" id="zipPw2" autocomplete="new-password" />
+        <input type="password" id="zipPw2" name="confirm-password" autocomplete="new-password" />
       </label>
       <p class="small hint-text" style="margin:0">Ohne dieses Passwort lässt sich die Datei nicht öffnen.</p>
       <p id="zipPwMsg" class="small" style="margin:0;color:#c0392b"></p>
